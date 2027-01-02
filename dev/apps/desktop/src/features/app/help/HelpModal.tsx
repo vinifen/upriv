@@ -14,6 +14,7 @@ import {
   HELP_SECTIONS,
   helpSectionTitleKey,
   sectionMatchesQuery,
+  UPRIV_REPOSITORY,
   type HelpSectionId,
 } from "@upriv/shared";
 
@@ -115,7 +116,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
         title={t("modal.help.title")}
         titleIcon="help"
         onClose={onClose}
-        panelClassName="max-w-3xl"
+        size="page"
         footer={
           <p className="text-center font-mono text-xs text-on-surface-variant">{versionCredit}</p>
         }
@@ -154,6 +155,16 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                       {t(bodyKey as I18nKey)}
                     </p>
                   ))}
+                  {section.id === "updates" ? (
+                    <a
+                      href={UPRIV_REPOSITORY.href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block font-mono text-sm text-on-surface underline"
+                    >
+                      {UPRIV_REPOSITORY.shown}
+                    </a>
+                  ) : null}
                   {section.id === "licenses" ? (
                     <button
                       type="button"

@@ -1105,7 +1105,8 @@ interface PolicyRadioOptionProps {
   title: string;
   /** Optional leading icon (sits before the title). */
   icon?: ReactNode;
-  description?: string;
+  /** A line under the title, or the skeleton of one on its way. */
+  description?: ReactNode;
   disabled?: boolean;
   /** Gray, still selectable. The file manager folder inside can stay locked. */
   muted?: boolean;

@@ -280,7 +280,7 @@ export function MediaPane({
           >
             <span className="h-6 w-6 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
             <p className="text-sm text-on-surface-variant">
-              {t("modal.file_manager.media.loading", { name })}
+              {t("modal.file_manager.viewer.loading", { name })}
             </p>
           </div>
         ) : null}

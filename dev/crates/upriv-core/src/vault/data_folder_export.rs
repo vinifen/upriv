@@ -985,7 +985,7 @@ mod tests {
         use crate::folder_list::folder_file::folder_id;
         let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
-        let save = |root: &DataFolder| crate::vault::save_backup_now(root, "notes", &test_job_id());
+        let save = |root: &DataFolder| crate::vault::back_up_now(root, "notes", &test_job_id());
         save(&root).unwrap();
         let original = folder_id(&root.backups_folder()).unwrap();
         assert!(original.is_some());
@@ -1202,7 +1202,7 @@ mod tests {
             crate::host_fs::write(path, body).unwrap();
         }
         let (_source, source) = notes_root();
-        let saved = crate::vault::backup::save_backup_now(&source, "notes", &test_job_id())
+        let saved = crate::vault::backup::back_up_now(&source, "notes", &test_job_id())
             .unwrap()
             .entry
             .path;
@@ -1288,7 +1288,7 @@ mod tests {
             written_at: None,
             name: "20260100000000-notes.zip".into(),
             folder: "f2".into(),
-            saved: false,
+            pinned: false,
             overwrite: DeleteMode::Keys,
         }];
         save_vault_persistence(&dir, &saved).unwrap();
@@ -1377,7 +1377,7 @@ mod tests {
     #[test]
     fn the_backups_beside_the_data_folder_go_in_only_when_included() {
         let (_tmp, root) = notes_root();
-        let saved = crate::vault::backup::save_backup_now(&root, "notes", &test_job_id())
+        let saved = crate::vault::backup::back_up_now(&root, "notes", &test_job_id())
             .unwrap()
             .entry
             .path;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   DATA_FOLDER_LIST,
   DELETE_MODE_I18N,
@@ -10,7 +10,7 @@ import {
   jobStepCopy,
   type Choice,
   type DataFolderChoice,
-  type DataFolderConfirmAction,
+  type DataFolderPrimaryAction,
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
@@ -27,7 +27,15 @@ import {
   type DataFolderExportControls,
   type DataFolderExportDestination,
 } from "@/features/app/data-folder-export";
-import { Button, JobProgressBar, type DropdownMenuItem } from "@/components/ui";
+import {
+  Button,
+  JobProgressBar,
+  Skeleton,
+  SkeletonBar,
+  SkeletonCard,
+  type DropdownMenuItem,
+} from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { isAndroidDocumentsDefaultGrant } from "@/platform/native/documentsGrant";
@@ -53,7 +61,7 @@ interface DataFolderListSectionProps {
   onEdit?: () => void;
   applyBusy?: boolean;
   fromGate?: boolean;
-  primaryAction: DataFolderConfirmAction;
+  primaryAction: DataFolderPrimaryAction;
   canDelete: boolean;
   /**
    * Export data folder, with where its zip goes: each choice holding a data
@@ -193,7 +201,15 @@ export function DataFolderListSection({
     );
   }
   if (!view) {
-    return <Text style={typography.bodyMuted}>{t("modal.data_folder.loading")}</Text>;
+    return (
+      // Add folder, and the one choice every list has.
+      <Skeleton label={t("modal.data_folder.loading")} style={styles.skeleton}>
+        <View style={styles.addSkeleton}>
+          <SkeletonBar width={112} />
+        </View>
+        <SkeletonCard height={122} />
+      </Skeleton>
+    );
   }
 
   const inUse = showInUse ? list.inUse : null;
@@ -566,13 +582,9 @@ export function DataFolderListSection({
         }}
       />
       {volumeWarning ? <Text style={typography.caption}>{t(volumeWarning)}</Text> : null}
-      {list.first === "default" && list.defaultStatus?.content === "empty" ? (
+      {list.first === "default" && list.defaultStatus?.content === "empty" && !safHasDocuments() ? (
         <Text style={typography.caption}>
-          {t(
-            safHasDocuments()
-              ? "modal.data_folder.android_documents_note"
-              : "modal.data_folder.android_documents_missing_note",
-          )}
+          {t("modal.data_folder.android_documents_missing_note")}
         </Text>
       ) : null}
       <DeleteNowModal
@@ -590,6 +602,8 @@ export function DataFolderListSection({
 }
 
 const styles = StyleSheet.create({
+  skeleton: { gap: spacing.sm },
+  addSkeleton: { height: 36, alignItems: "flex-end", justifyContent: "center" },
   wrap: { gap: spacing.md },
   problem: { gap: spacing.sm },
   footerBlock: {

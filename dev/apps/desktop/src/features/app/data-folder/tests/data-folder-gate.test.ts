@@ -7,7 +7,6 @@ import {
   OPENING_COVER_MIN_MS,
   OPENING_GIVE_UP_AFTER_MS,
   OPERATION_LIMIT_MS,
-  LOADING_APPEAR_DELAY_MS,
   RpcError,
   createDefaultAppSettings,
   dataFolderNoticeText,
@@ -311,8 +310,7 @@ describe("the icon while a data folder opens", () => {
     resolve.mockReturnValueOnce(first.promise);
     await act(async () => app.adoptDataFolder({}));
     const icon = cover();
-    await pass(LOADING_APPEAR_DELAY_MS);
-    expect(screen.getByText("loading.opening_data_folder")).toBeDefined();
+    await pass(OPENING_COVER_MIN_MS);
 
     const vaults = deferred<void>();
     list.mockReturnValue(vaults.promise);
@@ -439,6 +437,9 @@ describe("a data folder that does not open", () => {
     expect(apply).not.toHaveBeenCalled();
     const setup = screen.getByText("choice_failed Notes");
     expect(blocked()).toBe(true);
+    // What is lost is said once the icon is gone, and has been read by then.
+    expect(screen.getByText("modal.data_folder_setup.lost")).toBeDefined();
+    await act(async () => screen.getByLabelText("action.close").click());
 
     resolve.mockResolvedValue(found);
     setupOpens.news = { ended: ["Notes"] };
@@ -483,7 +484,10 @@ describe("a data folder that never answers", () => {
     launch();
     await pass(OPENING_GIVE_UP_AFTER_MS - 1);
     expect(button()).toBeNull();
+    // The icon alone; only a screen reader hears what goes on.
+    expect(screen.getByRole("status").className).toBe("sr-only");
     await pass(1);
+    expect(screen.getByRole("status").textContent).toBe("loading.opening_slow");
     expect(giveUp).not.toHaveBeenCalled();
 
     giveUp.mockResolvedValueOnce({ choice: USB, ended: ["Notes"] });

@@ -12,7 +12,6 @@ export {
 } from "./events";
 export {
   compareLogFilesNewestFirst,
-  formatLogFileDate,
   logSeqRange,
   parseLogLine,
   sortLogFilesNewestFirst,

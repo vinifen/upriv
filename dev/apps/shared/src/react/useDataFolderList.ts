@@ -25,7 +25,7 @@ import {
   type LandsAt,
   type ListChanges,
   type NameOf,
-  type DataFolderConfirmAction,
+  type DataFolderPrimaryAction,
   type SessionEdit,
 } from "../domain";
 import type { DataFolderService } from "../services";
@@ -46,7 +46,7 @@ export interface UseDataFolderListOptions {
    * of the list is always opened, so it is always checked.
    */
   opening: boolean;
-  primaryAction: DataFolderConfirmAction;
+  primaryAction: DataFolderPrimaryAction;
 }
 
 export interface DataFolderListDraft {

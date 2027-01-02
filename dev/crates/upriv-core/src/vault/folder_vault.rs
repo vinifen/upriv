@@ -19,9 +19,7 @@ use crate::store::{DATA_DIR_NAME, HEADER_DIR_NAME, INDEX_DIR_NAME};
 
 use super::found_vault::{find, Found, FoundVault, MAX_FOLDERS_ABOVE, VAULT_FILES};
 use super::import_probe::ImportNote;
-use super::os_import::{
-    join_logical, list_folder, read_reason, source_gone, ChosenItem, ChosenName,
-};
+use super::os_import::{join_logical, list_folder, read_reason, source_gone, ChosenItem};
 use super::unread::GapReader;
 use super::vault_source::{is_store_file, total_size, SourceFile, VaultFiles, VaultSource};
 
@@ -99,7 +97,7 @@ pub(super) fn look_into<'j>(chosen: ChosenItem<'_>, job: &'j Job) -> Result<Chos
     if !chosen.path.is_absolute() {
         return Err(UprivError::ImportArchiveNotFound(chosen.path.into()));
     }
-    let (_, name, _) = ChosenName::Kept(chosen.name).of(chosen.path);
+    let (_, name, _) = chosen.names();
     let mut items = vec![Item::top(name, &exact_path(chosen.path))];
     let mut met = 0;
     let mut looked_into = 0;

@@ -14,11 +14,14 @@ import {
   MODAL_CLOSE_MS,
   MODAL_OPEN_MS,
   MODAL_SCALE_FROM,
+  MODAL_WIDTHS,
   acquireOpenModal,
   releaseOpenModal,
+  type ModalSize,
 } from "@upriv/shared";
 import { acquireScrollLock, releaseScrollLock } from "./scrollLock";
 import { cycleTabInside } from "./tabCycle";
+import { useWindowEscape } from "./windowStack";
 
 const modalChromeButtonClass =
   "inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 leading-none text-on-surface hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -47,7 +50,11 @@ export interface ModalTitleClusterProps {
   compact?: boolean;
 }
 
-/** Icon + action title, then vault/group name on the same baseline. */
+/**
+ * Icon + action title, then the vault or group name beside it, or on the next
+ * line when both do not fit. The dash sits in the gap beside the title, so a
+ * name on its own line leaves it past the left edge, clipped.
+ */
 export function ModalTitleCluster({
   titleId,
   contextId,
@@ -73,26 +80,26 @@ export function ModalTitleCluster({
           aria-hidden
         />
       ) : null}
-      <div className="flex min-w-0 items-baseline gap-2">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-y-1.5 overflow-x-clip">
         <h2
           id={titleId}
           className={[
             typeClass,
-            "font-semibold text-on-surface",
-            contextTitle ? "shrink-0" : "min-w-0 truncate",
+            "min-w-0 truncate font-semibold text-on-surface",
+            contextTitle ? "mr-8" : "",
           ].join(" ")}
         >
           {title}
         </h2>
         {contextTitle ? (
-          <>
-            <span className={["shrink-0", contextClass].join(" ")} aria-hidden>
+          <div className={["relative min-w-0 font-normal", contextClass].join(" ")}>
+            <span className="absolute right-full w-8 text-center" aria-hidden>
               —
             </span>
-            <p id={contextId} className={["min-w-0 truncate font-normal", contextClass].join(" ")}>
+            <p id={contextId} className="truncate">
               {contextTitle}
             </p>
-          </>
+          </div>
         ) : null}
       </div>
     </div>
@@ -110,8 +117,8 @@ export interface ModalProps {
   footer?: ReactNode;
   /** Extra controls beside the close button (e.g. options menu). */
   headerActions?: ReactNode;
-  /** Panel width utility (default `max-w-lg`). */
-  panelClassName?: string;
+  /** How wide it may grow. */
+  size: ModalSize;
   /** Stacking above other overlays (default `z-[100]`). */
   rootClassName?: string;
   /** When false, hide close control and ignore Escape / backdrop click (blocking flows). */
@@ -134,7 +141,7 @@ export function Modal({
   children,
   footer,
   headerActions,
-  panelClassName = "max-w-lg",
+  size,
   rootClassName = "z-[100]",
   dismissible = true,
   bodyScroll = true,
@@ -144,8 +151,6 @@ export function Modal({
   const titleId = useId();
   const contextId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const scrimStart = useRef<{ x: number; y: number } | null>(null);
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
@@ -192,14 +197,7 @@ export function Modal({
     };
   }, [open, mounted, visible]);
 
-  useEffect(() => {
-    if (!open || !dismissible) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, dismissible]);
+  useWindowEscape(open, dismissible ? onClose : null);
 
   useEffect(() => {
     if (!mounted) return;
@@ -343,9 +341,8 @@ export function Modal({
             "origin-center transition-[opacity,transform] motion-reduce:!transition-none",
             visible ? "opacity-100" : "opacity-0",
             scrollFooterLayout ? "min-h-0 sm:max-h-[min(88vh,calc(100vh-2.5rem))]" : "",
-            panelClassName,
           ].join(" ")}
-          style={motionStyle}
+          style={{ ...motionStyle, maxWidth: MODAL_WIDTHS[size] }}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >

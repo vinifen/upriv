@@ -17,7 +17,7 @@ export { UnlockedFolderLineView } from "./UnlockedFolderLineView";
 export { VaultChangeKdfFields } from "./VaultChangeKdfFields";
 export { VaultChangePasswordFields } from "./VaultChangePasswordFields";
 export { VaultSettingsSevenZipSection } from "./VaultSettingsSevenZipSection";
-export { VaultSettingsOverwritingSection } from "./VaultSettingsOverwritingSection";
+export { VaultSettingsPrivacySection } from "./VaultSettingsPrivacySection";
 export { DeleteModeChoice } from "./DeleteModeChoice";
 export {
   AppBackupsSection,

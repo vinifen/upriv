@@ -1,7 +1,7 @@
 import { createElement, type ComponentProps, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BackupDestination, VaultBackupEntry, VaultBackupListing } from "@upriv/shared";
+import type { BackupFolder, BackupFolderListing, VaultBackupEntry } from "@upriv/shared";
 import type { ToastState } from "@upriv/shared/react";
 import type { DropdownMenuItem } from "@/components/ui";
 import { VaultBackupsModal } from "../VaultBackupsModal";
@@ -10,7 +10,7 @@ const DRIVE = "/upriv-saf-tree/k1/upriv-backups/notes";
 const DATA = "/upriv-saf-root/upriv-backups/notes";
 
 const services = vi.hoisted(() => ({
-  backups: { listBackups: vi.fn(), destinations: vi.fn() },
+  backups: { folders: vi.fn(), folderInUse: vi.fn(), listFolder: vi.fn(), pin: vi.fn() },
 }));
 
 vi.mock("react-native", () => ({
@@ -30,13 +30,14 @@ vi.mock("@/components/folder-list", () => ({
   shownPath: (path: string) => `shown ${path}`,
 }));
 vi.mock("@/components/settings", () => ({
-  SettingsAccordionSection: ({ children }: { children: ReactNode }) =>
-    createElement("section", null, children),
+  SettingsAccordionSection: (section: { title: string; children: ReactNode }) =>
+    createElement("section", { title: section.title }, section.children),
   ThemedInput: "input",
 }));
 vi.mock("@/components/ui", () => ({
   Button: "button",
   Checkbox: "checkbox",
+  ContentSkeleton: "skeleton",
   DropdownMenu: "menu",
   IconButton: "icon-button",
   JobProgressBar: "progress",
@@ -47,6 +48,7 @@ vi.mock("@/components/ui", () => ({
   Select: "select",
   Toast: "toast",
 }));
+vi.mock("@/components/ui/RevealScrollView", () => ({ RevealedView: "view" }));
 vi.mock("../BackupExportPanel", () => ({ BackupExportFolderStep: "export-step" }));
 vi.mock("../BackupJobProgress", () => ({ BackupJobProgress: "job-progress" }));
 vi.mock("@/lib/errorMessages", () => ({
@@ -59,7 +61,10 @@ vi.mock("@/theme", () => ({
   }),
 }));
 vi.mock("@/i18n", () => ({
-  useTranslation: () => ({ t: (key: string) => key, locale: "en" }),
+  useTranslation: () => ({
+    t: (key: string) => key,
+    dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
+  }),
 }));
 vi.mock("@/platform/services", () => ({
   useBackupService: () => services.backups,
@@ -74,7 +79,7 @@ function entry(key: string, path: string): VaultBackupEntry {
     vaultId: "notes",
     createdAt: "2026-01-01T00:00:00.000Z",
     sizeBytes: 1,
-    saved: false,
+    pinned: false,
     path: `${path}/${key}`,
     weakerUnlock: false,
     strongerUnlock: false,
@@ -87,34 +92,28 @@ function entry(key: string, path: string): VaultBackupEntry {
 const IN_DATA = entry("data/rotating/20260101000000-notes.zip", DATA);
 const ON_DRIVE = entry("f2/rotating/20260102000000-notes.zip", DRIVE);
 
-const LISTING: VaultBackupListing = {
-  sections: [
-    { folder: "data", kind: "default" as const, path: DATA, device: null, entry: IN_DATA },
-    {
-      folder: "f2",
-      kind: "in_use" as const,
-      path: DRIVE,
-      device: { id: "b".repeat(32), system: "android" as const },
-      entry: ON_DRIVE,
-    },
-  ].map(({ entry: listed, ...section }) => ({
-    ...section,
+const FOLDERS: BackupFolder[] = [
+  {
+    folder: "f2",
+    path: DRIVE,
+    name: "Memory card",
+    device: { id: "b".repeat(32), system: "android" },
+    recorded: true,
+  },
+  { folder: "data", path: DATA, name: "", device: null, recorded: true },
+];
+
+/** What a folder answers, holding `held`. */
+function listing(folder: BackupFolder, held: VaultBackupEntry): BackupFolderListing {
+  return {
+    ...folder,
     status: "ok",
-    entries: [listed],
+    entries: [held],
     deleting: [],
     tooNewCount: 0,
     unreadableCount: 0,
-  })),
-};
-
-const DESTINATIONS: BackupDestination[] = [
-  {
-    path: DRIVE,
-    choice: { kind: "row", number: 1, place: 1, name: "Memory card", path: "/mnt/Memory-card" },
-    folder: "content://com.android.externalstorage.documents/tree/1234-5678%3A",
-  },
-  { path: DATA, choice: { kind: "fixed", choice: "default" }, folder: null },
-];
+  };
+}
 
 let tree: ReactTestRenderer;
 afterEach(() => {
@@ -124,9 +123,12 @@ afterEach(() => {
 
 const onMove = vi.fn();
 
-async function show(destinations = DESTINATIONS, listToast: ToastState | null = null) {
-  services.backups.listBackups.mockResolvedValue(LISTING);
-  services.backups.destinations.mockResolvedValue(destinations);
+async function show(order = ["f2", "data"], listToast: ToastState | null = null) {
+  services.backups.folders.mockResolvedValue({ folders: FOLDERS, order });
+  services.backups.folderInUse.mockResolvedValue({ folder: "f2", status: "ok" });
+  services.backups.listFolder.mockImplementation(async (_vaultId: string, folder: string) =>
+    folder === "f2" ? listing(FOLDERS[0], ON_DRIVE) : listing(FOLDERS[1], IN_DATA),
+  );
   await act(async () => {
     tree = create(
       createElement(VaultBackupsModal, {
@@ -139,11 +141,11 @@ async function show(destinations = DESTINATIONS, listToast: ToastState | null = 
           lastAccessedAt: "",
         },
         open: true,
-        canSaveNow: true,
-        saveJob: null,
+        canBackUpNow: true,
+        backupJob: null,
         closeBackup: null,
-        onSaveNow: vi.fn(),
-        onStopSave: vi.fn(),
+        onBackUpNow: vi.fn(),
+        onStopBackup: vi.fn(),
         onStopCloseBackup: vi.fn(),
         changeBackup: null,
         onStopChangeBackup: vi.fn(),
@@ -205,8 +207,8 @@ describe("Backups on Android", () => {
   it("shows Cancel for the waiting backup and Stop when it starts", async () => {
     await show();
     const props = tree.root.props as ComponentProps<typeof VaultBackupsModal>;
-    const onStopSave = vi.fn();
-    const saveJob = {
+    const onStopBackup = vi.fn();
+    const backupJob = {
       vaultId: "notes",
       id: "waiting",
       progress: null,
@@ -217,20 +219,20 @@ describe("Backups on Android", () => {
       tree.update(
         createElement(VaultBackupsModal, {
           ...props,
-          saveJob: { ...saveJob, queued: true },
-          onStopSave,
+          backupJob: { ...backupJob, queued: true },
+          onStopBackup,
         }),
       );
     });
     expect(all("stop")[0].cancel).toBe(true);
     expect(all("text").some((line) => line.children === "modal.backup.queued_note")).toBe(true);
     await act(async () => all("stop")[0].onStop());
-    expect(onStopSave).toHaveBeenCalledOnce();
+    expect(onStopBackup).toHaveBeenCalledOnce();
     await act(async () => {
       tree.update(
         createElement(VaultBackupsModal, {
           ...props,
-          saveJob: { ...saveJob, id: "started", startedAt: 10 },
+          backupJob: { ...backupJob, id: "started", startedAt: 10 },
         }),
       );
     });
@@ -274,6 +276,40 @@ describe("Backups on Android", () => {
     expect(onDeleteNow).not.toHaveBeenCalled();
   });
 
+  it("calls each folder by its name, the one in use first", async () => {
+    await show();
+    const titles = all("section").flatMap(({ title }) => (title ? [title] : []));
+    expect(titles).toEqual(["Memory card", "folder_list.choice.default"]);
+  });
+
+  it("shows the folders that answered while one does not, whose place a skeleton holds", async () => {
+    await show();
+    act(() => tree.unmount());
+    const answers = services.backups.listFolder.getMockImplementation()!;
+    const mount = show();
+    services.backups.listFolder.mockImplementation((vaultId: string, folder: string) =>
+      folder === "f2" ? new Promise(() => undefined) : answers(vaultId, folder),
+    );
+    await mount;
+    expect(all("skeleton")).toHaveLength(1);
+    expect(all("menu").map(({ label }) => label)).toEqual([IN_DATA.fileName]);
+  });
+
+  it("ends a row with its ⋯ menu, after its pin, which pins it", async () => {
+    await show();
+    const row = tree.root
+      .findAll((node) => (node.type as unknown) === "view")
+      .filter(({ children }) =>
+        children.some((child) => typeof child !== "string" && (child.type as unknown) === "menu"),
+      )[0];
+    expect(row.children.map((child) => typeof child !== "string" && child.type)).toEqual([
+      "icon-button",
+      "menu",
+    ]);
+    await press("icon-button", "modal.backup.pin");
+    expect(services.backups.pin).toHaveBeenCalledExactlyOnceWith("notes", ON_DRIVE.key);
+  });
+
   it("keeps the end of each folder's path in sight", async () => {
     await show();
     expect(cutOf(DATA)).toEqual([[1, "head"]]);
@@ -281,9 +317,9 @@ describe("Backups on Android", () => {
   });
 
   it("shows the list's toast, which the open window covers", async () => {
-    const saved = { message: "Backup moved.", durationMs: 5000, id: 1 };
-    await show(DESTINATIONS, saved);
-    expect(all("toast").map(({ toast }) => toast)).toEqual([saved]);
+    const moved = { message: "Backup moved.", durationMs: 5000, id: 1 };
+    await show(undefined, moved);
+    expect(all("toast").map(({ toast }) => toast)).toEqual([moved]);
   });
 
   it("names the folders Move offers and shows where the chosen one is", async () => {
@@ -298,8 +334,8 @@ describe("Backups on Android", () => {
 
     const select = () => all("select")[0];
     expect(select().options).toEqual([
-      { value: DRIVE, label: "Memory card" },
-      { value: DATA, label: "folder_list.choice.default" },
+      { value: "f2", label: "Memory card" },
+      { value: "data", label: "folder_list.choice.default" },
     ]);
     // Once in its section, once under the select.
     expect(cutOf(DRIVE)).toEqual([
@@ -308,11 +344,11 @@ describe("Backups on Android", () => {
     ]);
 
     act(() => {
-      select().onChange(DATA);
+      select().onChange("data");
     });
     expect(cutOf(DATA)).toHaveLength(2);
     await press("button", "modal.backup.move");
-    expect(onMove).toHaveBeenCalledWith([ON_DRIVE.key], DATA);
+    expect(onMove).toHaveBeenCalledWith([ON_DRIVE.key], "data");
   });
 
   /** The labels of the entries of each backup's menu that `matches`. */
@@ -327,10 +363,40 @@ describe("Backups on Android", () => {
     expect(menuEntries((item) => item.disabled)).toEqual([[], []]);
   });
 
+  /** Presses the entry `label` of the first backup's menu. */
+  const pressEntry = (label: string) =>
+    act(async () => {
+      const items = all("menu")[0].items as DropdownMenuItem[];
+      items.find((item) => item.label === label)?.onSelect?.();
+    });
+  /** The entries of the first menu whose panel is open. */
+  const openEntries = () => menuEntries((item) => item.checked)[0];
+
+  it("opens one panel in place of the other, and closes it when pressed again", async () => {
+    await show();
+    for (const label of [
+      "modal.backup.move",
+      "modal.backup.export",
+      "modal.backup.rename",
+      "action.delete",
+      "modal.backup.move",
+    ]) {
+      await pressEntry(label);
+      expect(openEntries()).toEqual([label]);
+      expect(all("select")).toHaveLength(label === "modal.backup.move" ? 1 : 0);
+      expect(all("export-step")).toHaveLength(label === "modal.backup.export" ? 1 : 0);
+      expect(all("input")).toHaveLength(
+        label === "modal.backup.rename" || label === "action.delete" ? 1 : 0,
+      );
+    }
+    await pressEntry("modal.backup.move");
+    expect(openEntries()).toEqual([]);
+  });
+
   it("disables Move, in a row's menu and for what is selected, with no other folder set up", async () => {
-    await show([DESTINATIONS[1]]);
-    // The default folder holds the first backup and can take only the second.
-    expect(menuEntries((item) => item.disabled)).toEqual([["modal.backup.move"], []]);
+    await show(["data"]);
+    // The default folder holds the second backup and can take only the first.
+    expect(menuEntries((item) => item.disabled)).toEqual([[], ["modal.backup.move"]]);
     const [inData] = all("checkbox").filter(({ label }) => label === IN_DATA.fileName);
     act(() => {
       inData.onChange();

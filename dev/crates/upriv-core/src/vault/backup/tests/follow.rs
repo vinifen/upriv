@@ -66,19 +66,17 @@ fn tree(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The sections of the Backups window outside the data folder: the path, the
+/// The folders of the Backups window outside the data folder: the path, the
 /// file name of each zip there, and whether it is on record.
 fn outside(root: &DataFolder, id: &str) -> Vec<(PathBuf, Vec<(String, bool)>)> {
-    let sections = backup_listing(root, id).unwrap().sections;
-    let outside = sections.into_iter().filter(|section| {
-        section.kind != SectionKind::Default && !section.path.starts_with(root.root())
-    });
-    outside
-        .map(|section| {
-            let zips = section.entries.into_iter();
+    let listed = listed_folders(root, id).into_iter();
+    listed
+        .filter(|folder| !folder.path.starts_with(root.root()))
+        .map(|folder| {
+            let zips = folder.entries.into_iter();
             let mut zips: Vec<_> = zips.map(|zip| (zip.file_name, zip.on_record)).collect();
             zips.sort();
-            (section.path, zips)
+            (folder.path, zips)
         })
         .collect()
 }
@@ -146,14 +144,15 @@ fn back_up_now_moves_the_folder_first_and_the_window_only_reads() {
     let before = tree(drive.path());
 
     let listed = outside(&root, "work");
-    assert_eq!(listed.len(), 1, "one section, no second folder");
+    assert_eq!(listed.len(), 1, "one folder, no second one");
     assert_eq!((&listed[0].0, listed[0].1.len()), (&old, 1));
     backup_preview(&root, "work").unwrap();
-    backup_destinations(&root, "work").unwrap();
+    backup_folders(&root, "work").unwrap();
+    backup_folder_in_use(&root, "work").unwrap();
     assert_eq!(tree(drive.path()), before);
     assert_eq!(recorded(&root, "work"), [path_text(&old)]);
 
-    let saved = save_backup_now(&root, "work", &test_job_id()).unwrap();
+    let saved = back_up_now(&root, "work", &test_job_id()).unwrap();
     let new = folder(drive.path(), "work");
     assert!(saved.entry.path.starts_with(&new));
     assert!(!old.host_exists());

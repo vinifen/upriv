@@ -150,7 +150,7 @@ export function QuitClosingOverlay() {
         titleIcon={waiting ? "clock" : quittingOnly ? "close" : "lock"}
         onClose={() => {}}
         dismissible={false}
-        panelClassName={!waiting && vaultsOpen ? "max-w-xl" : "max-w-md"}
+        size={quittingOnly ? "question" : "form"}
         rootClassName="z-[240]"
         footer={
           now || (quittingOnly && !lingering) ? undefined : (

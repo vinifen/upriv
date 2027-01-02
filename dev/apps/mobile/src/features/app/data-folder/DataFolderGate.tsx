@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { MODAL_CLOSE_MS } from "@upriv/shared";
 import {
   DataFolderListingProvider,
@@ -17,6 +17,7 @@ import {
   ModalFooterActions,
   Toast,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
@@ -47,8 +48,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
   const { settings, opening, reloadSettings, detachSettings, adoptDataFolder } =
     useAppSettingsContext();
   const news = useToast();
-  const notices = useToast();
-  useFileNoticeToasts(fileNotices, notices.show, t, shownPath);
+  const notices = useFileNoticeToasts(fileNotices, t, shownPath);
   const gate = useDataFolderGate({
     service: dataFolder,
     opening,
@@ -81,7 +81,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         title={t("modal.data_folder_setup.title")}
         titleIcon="folder"
         onClose={gate.dismissEnvFolder}
-        panelClassName="max-w-lg"
+        size="form"
         dismissible
         footer={
           <ModalFooterActions layout="confirm">

@@ -63,7 +63,7 @@ export function AppInfoModal({ open, onClose, vaults, groups }: AppInfoModalProp
       onClose={onClose}
       title={t("modal.app_info.title")}
       titleIcon="info"
-      panelClassName="max-w-3xl"
+      size="page"
     >
       {snapshot ? (
         <div className="space-y-2">

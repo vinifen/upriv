@@ -1,3 +1,4 @@
+import { DATE_ORDERS, TIME_FORMATS } from "../format/datetime";
 import { APP_BACKUP_LIST, APP_UNLOCKED_LIST, parseDeviceGroups, sentGroups } from "../folder-lists";
 import {
   LOG_ENTRIES_PER_FILE,
@@ -32,6 +33,8 @@ export function createDefaultAppSettings(): AppSettings {
     ui: {
       locale: "en",
       theme: DEFAULT_UI_THEME,
+      time_format: TIME_FORMATS[0],
+      date_order: DATE_ORDERS[0],
       vault_list_sort: "order",
       vault_list_sort_direction: "asc",
       vault_list_view: "default",
@@ -69,6 +72,11 @@ export function createDefaultAppSettings(): AppSettings {
   };
 }
 
+/** `value` when it is one of `choices`, whose first is the default. */
+function oneOf<T extends string>(choices: readonly [T, ...T[]], value: T): T {
+  return choices.includes(value) ? value : choices[0];
+}
+
 /** Fill what the wire leaves out and drop what it cannot hold. */
 export function normalizeAppSettings(settings: AppSettings): AppSettings {
   const logging = {
@@ -85,6 +93,8 @@ export function normalizeAppSettings(settings: AppSettings): AppSettings {
     ui: {
       ...settings.ui,
       theme: UI_THEMES.includes(settings.ui.theme) ? settings.ui.theme : DEFAULT_UI_THEME,
+      time_format: oneOf(TIME_FORMATS, settings.ui.time_format),
+      date_order: oneOf(DATE_ORDERS, settings.ui.date_order),
       vault_list_search:
         settings.ui.vault_list_keep_search === false
           ? ""

@@ -2,7 +2,7 @@ import type { InfoField } from "@upriv/shared";
 import { useToast } from "@upriv/shared/react";
 import { CopyPathButton } from "@/components/CopyPathButton";
 import { RevealPathButton } from "@/components/RevealPathButton";
-import { Toast } from "@/components/ui";
+import { Skeleton, SkeletonBar, Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { rpcOpenThirdPartyNotices } from "@/lib/rpc";
 
@@ -32,11 +32,12 @@ export function InfoFieldList({ fields }: InfoFieldListProps) {
             <dt className="text-xs text-on-surface-variant">{field.label}</dt>
             <dd className="flex min-w-0 items-start gap-0.5">
               {field.loading ? (
-                <span
-                  role="status"
-                  aria-label={t("modal.info.loading")}
-                  className="mt-1.5 block h-2.5 w-2/5 animate-pulse rounded bg-on-surface-variant/20 motion-reduce:animate-none"
-                />
+                <Skeleton
+                  label={t("modal.info.loading")}
+                  className="flex h-5 min-w-0 flex-1 items-center"
+                >
+                  <SkeletonBar className="w-2/5" />
+                </Skeleton>
               ) : (
                 <>
                   <span className="min-w-0 flex-1 whitespace-pre-line break-all font-mono text-sm text-on-surface">

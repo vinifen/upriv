@@ -1,8 +1,9 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { shownPath } from "@/components/folder-list";
 import { PathField } from "@/components/PathField";
 import { FieldHint, FieldLabel } from "@/components/settings";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";

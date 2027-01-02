@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import {
   askCloseToHurry,
   parseImportBlocked,
+  type ChosenItem,
   type ImportBlocked,
   type ImportIntoChoice,
   type JobProgress,
@@ -21,8 +22,8 @@ export interface ImportIntoTarget {
   vaultId: string;
   /** The vault's name as the list shows it, for the toasts and the end window. */
   vaultName: string;
-  /** The name of what was chosen, for the import's window while it runs. */
-  sourceName: string;
+  /** What was chosen, for the import's window while it runs. */
+  items: ChosenItem[];
 }
 
 /** The import into a vault in flight. */
@@ -41,7 +42,7 @@ export interface ImportIntoJobEvents {
    * The walk named items that cannot be imported, before any unlock: nothing
    * changed. `leaveOut` runs it again without them, with the same password,
    * and answers false when another import started meanwhile. It is `null`
-   * when the chosen item itself is one of them.
+   * when every chosen item is one of them.
    */
   onBlocked: (
     blocked: ImportBlocked,
@@ -170,18 +171,13 @@ export function useImportIntoJob(
   );
   runRef.current = run;
 
-  /** Start the import of `choice` into the vault `target` names. False while another one runs. */
+  /** Start the import of `choice` into `vault`. False while another one runs. */
   const importInto = useCallback(
-    (target: ImportIntoTarget, choice: ImportIntoChoice, password: string): boolean => {
-      const { source } = choice;
-      return run(target, {
-        password,
-        source: source.path,
-        ...(source.namedByPicker ? { name: source.name } : {}),
-        leaveOut: false,
-        backup: choice.backup,
-      });
-    },
+    (
+      vault: Omit<ImportIntoTarget, "items">,
+      { items, backup }: ImportIntoChoice,
+      password: string,
+    ): boolean => run({ ...vault, items }, { password, items, leaveOut: false, backup }),
     [run],
   );
 

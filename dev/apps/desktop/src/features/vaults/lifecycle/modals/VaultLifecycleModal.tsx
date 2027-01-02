@@ -120,7 +120,7 @@ function UnlockDialog({
       contextTitle={vault.displayName}
       onClose={onClose}
       dismissible
-      panelClassName="max-w-md"
+      size="question"
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
           {submitting && work?.stop ? (

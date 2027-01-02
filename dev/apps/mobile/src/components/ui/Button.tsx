@@ -2,7 +2,6 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  Text,
   View,
   type PressableProps,
   type StyleProp,
@@ -11,6 +10,7 @@ import {
 import { Icon, type IconName } from "@/components/icons";
 import { useTheme } from "@/theme/ThemeContext";
 import { CONTROL_HEIGHT_MD, radii, spacing } from "@/theme/tokens";
+import { Text } from "./Text";
 
 type Variant = "primary" | "secondary" | "accent" | "ghost" | "danger";
 type Size = "xs" | "sm" | "md";

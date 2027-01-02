@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   buildGroupedVaultPickerItems,
   GROUPED_VAULT_PICKER_VISIBLE_ROWS,
@@ -10,6 +10,7 @@ import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { ThemedInput } from "@/components/settings";
 import { Checkbox } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { radii, spacing } from "@/theme/tokens";
 
 interface GroupedVaultPickerProps {

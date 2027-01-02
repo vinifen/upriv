@@ -75,6 +75,20 @@ impl FileShape for AppSettingsToml {
             }
         }
         self.passwords = passwords_toml_from_settings(&passwords);
+        for (field, value, choices) in [
+            (
+                "ui.time_format",
+                &mut self.ui.time_format,
+                &TIME_FORMATS[..],
+            ),
+            ("ui.date_order", &mut self.ui.date_order, &DATE_ORDERS[..]),
+        ] {
+            let kept = one_of(choices, value);
+            if *value != kept {
+                *value = kept;
+                fixes.fixed(field);
+            }
+        }
         let level = log_level_preset(&self.logging.level);
         if level != self.logging.level {
             self.logging.level = level;
@@ -132,6 +146,12 @@ impl AppSettingsToml {
     }
 }
 
+/// `value` when it is one of `choices`, whose first is the default.
+fn one_of(choices: &[&str], value: &str) -> String {
+    let kept = choices.iter().find(|choice| **choice == value);
+    kept.unwrap_or(&choices[0]).to_string()
+}
+
 /// `[logging] level` as one of its presets: anything else is `info`.
 fn log_level_preset(level: &str) -> String {
     crate::logging::LogLevel::parse_filter(level)
@@ -176,6 +196,10 @@ pub(crate) fn parse_app_settings_text(raw: &str) -> Result<FileRead<AppSettings>
 pub(super) struct UiToml {
     pub(super) locale: String,
     pub(super) theme: String,
+    /// How the UI writes an hour: 24 hours (the default), or 12 with AM and PM.
+    pub(super) time_format: String,
+    /// What a date of the UI starts with. Default the day.
+    pub(super) date_order: String,
     pub(super) file_manager_dock_expanded: bool,
     pub(super) always_show_hidden_vaults: bool,
     pub(super) vault_list_sort: String,
@@ -213,6 +237,8 @@ impl Default for UiToml {
         Self {
             locale: default_locale(),
             theme: default_theme(),
+            time_format: default_time_format(),
+            date_order: default_date_order(),
             file_manager_dock_expanded: false,
             always_show_hidden_vaults: false,
             vault_list_sort: default_sort(),
@@ -245,6 +271,8 @@ fn ui_toml_from_settings(ui: &UiSettings) -> UiToml {
     UiToml {
         locale: ui.locale.clone(),
         theme: ui.theme.clone(),
+        time_format: one_of(&TIME_FORMATS, &ui.time_format),
+        date_order: one_of(&DATE_ORDERS, &ui.date_order),
         file_manager_dock_expanded: ui.file_manager_dock_expanded,
         always_show_hidden_vaults: ui.always_show_hidden_vaults,
         vault_list_sort: ui.vault_list_sort.clone(),
@@ -282,6 +310,16 @@ pub(crate) fn default_locale() -> String {
 pub(crate) fn default_theme() -> String {
     "dark".into()
 }
+/// The values of `[ui] time_format`, the default first.
+const TIME_FORMATS: [&str; 2] = ["24h", "12h"];
+/// The values of `[ui] date_order`, the default first.
+const DATE_ORDERS: [&str; 3] = ["day", "month", "year"];
+pub(crate) fn default_time_format() -> String {
+    TIME_FORMATS[0].into()
+}
+pub(crate) fn default_date_order() -> String {
+    DATE_ORDERS[0].into()
+}
 pub(crate) fn default_sort() -> String {
     "order".into()
 }
@@ -296,6 +334,8 @@ pub(super) fn ui_settings_from_toml(ui: &UiToml) -> UiSettings {
     UiSettings {
         locale: ui.locale.clone(),
         theme: ui.theme.clone(),
+        time_format: ui.time_format.clone(),
+        date_order: ui.date_order.clone(),
         vault_list_sort: ui.vault_list_sort.clone(),
         vault_list_sort_direction: ui.vault_list_sort_direction.clone(),
         vault_list_view: ui.vault_list_view.clone(),
@@ -555,14 +595,39 @@ lifecycle_confirm_lock = true
 
     #[test]
     fn a_value_that_does_not_read_takes_its_default_and_keeps_the_rest() {
-        let raw = "[ui]\nlocale = \"pt-BR\"\nvault_list_show_drag = \"yes\"\n\n\
+        let raw = "[ui]\nlocale = \"pt-BR\"\nvault_list_show_drag = \"yes\"\n\
+                   time_format = \"am\"\ndate_order = 3\n\n\
                    [logging]\nentries_per_file = 0\nlevel = \"LOUD\"\nkeep_last_entries = 5000\n";
         let settings = parse(raw);
         assert_eq!(settings.ui.locale, "pt-BR");
         assert!(settings.ui.vault_list_show_drag);
+        assert_eq!(settings.ui.time_format, "24h");
+        assert_eq!(settings.ui.date_order, "day");
         assert_eq!(settings.logging.entries_per_file, 1000);
         assert_eq!(settings.logging.level, "info");
         assert_eq!(settings.logging.keep_last_entries, 5000);
+    }
+
+    #[test]
+    fn the_form_of_dates_and_hours_round_trips_and_a_value_of_no_form_is_never_written() {
+        for time_format in TIME_FORMATS {
+            for date_order in DATE_ORDERS {
+                let raw = format!(
+                    "[ui]\ntime_format = \"{time_format}\"\ndate_order = \"{date_order}\"\n"
+                );
+                let settings = parse(&raw);
+                assert_eq!(settings.ui.time_format, time_format);
+                assert_eq!(settings.ui.date_order, date_order);
+                let written = serialize_app_settings_toml(&settings).unwrap();
+                assert_eq!(parse(&written), settings, "{written}");
+            }
+        }
+        let mut settings = AppSettings::default();
+        settings.ui.time_format = "AM/PM".into();
+        settings.ui.date_order = String::new();
+        let written = serialize_app_settings_toml(&settings).unwrap();
+        assert!(written.contains("time_format = \"24h\""), "{written}");
+        assert!(written.contains("date_order = \"day\""), "{written}");
     }
 
     #[test]

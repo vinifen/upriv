@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import {
   deviceName,
   rowLabel,
@@ -21,6 +21,7 @@ import {
 } from "@upriv/shared/react";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";

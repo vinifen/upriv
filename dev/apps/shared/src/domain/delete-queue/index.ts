@@ -8,6 +8,7 @@ export type {
   VaultDeleteItem,
 } from "./queue";
 export {
+  BACKUP_DELETE_STATE_I18N,
   deleteNowAvailable,
   deleteQueueAccepts,
   deleteQueuePipeline,

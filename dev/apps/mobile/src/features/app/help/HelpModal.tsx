@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import {
   defaultOpenHelpSections,
   HELP_SECTION_BODY_KEYS,
   HELP_SECTIONS,
   helpSectionTitleKey,
   sectionMatchesQuery,
+  UPRIV_REPOSITORY,
   type AppDistribution,
   type HelpSectionId,
 } from "@upriv/shared";
@@ -14,6 +15,7 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { Modal } from "@/components/ui";
 import { SettingsAccordionSection, ThemedInput } from "@/components/settings";
+import { Text } from "@/components/ui/Text";
 import { ThirdPartyNoticesModal } from "@/features/app/info/ThirdPartyNoticesModal";
 import { getMobileAppVersion } from "@/lib/appVersion";
 
@@ -88,7 +90,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
         title={t("modal.help.title")}
         titleIcon="help"
         onClose={onClose}
-        panelClassName="max-w-3xl"
+        size="page"
         footer={footer}
       >
         <View style={styles.content}>
@@ -120,6 +122,15 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                       {t(bodyKey as I18nKey)}
                     </Text>
                   ))}
+                  {section.id === "updates" ? (
+                    <Text
+                      accessibilityRole="link"
+                      onPress={() => void Linking.openURL(UPRIV_REPOSITORY.href)}
+                      style={[typography.mono, styles.link, { color: colors.onSurface }]}
+                    >
+                      {UPRIV_REPOSITORY.shown}
+                    </Text>
+                  ) : null}
                   {section.id === "licenses" ? (
                     <Text
                       accessibilityRole="link"

@@ -1021,9 +1021,9 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
     };
     report.skipped = scan.skipped + scan.unreadable.len() as u32;
     let now = unix_nanos_now();
-    let mut previews = ExplorerPreviews::of(&folder);
-    previews.note_scan(&scan);
+    let mut previews = ExplorerPreviews::default();
     previews.note_folders(&folder);
+    previews.note_scan(&scan);
     let plan = with_open_session(dir, |session| {
         if let Some(plain) = session.plain.as_mut() {
             plain.previews.add(previews);

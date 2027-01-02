@@ -1,5 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
+import type { ChosenItem } from "../../domain/chosen-items";
 import { switchMessage } from "../../domain/folder-lists";
 import {
   importLeftOutCount,
@@ -21,13 +22,8 @@ import {
 export interface ImportIntoInput {
   /** The vault's password, held in RAM for this call only. */
   password: string;
-  /** The chosen file or folder. */
-  source: string;
-  /**
-   * The name it lands under, when `source` does not end in it (a phone's
-   * picked folder); left out, core takes the path's own name.
-   */
-  name?: string;
+  /** The chosen files and folders, at least one. */
+  items: ChosenItem[];
   /** Import without the items the walk found that cannot be imported, as the person chose. */
   leaveOut: boolean;
   /**
@@ -39,11 +35,8 @@ export interface ImportIntoInput {
 
 /** How an import into a closed vault ended (`vault_import_into`'s answer). */
 export interface ImportedInto extends ImportEnding {
-  /**
-   * The name the chosen item took in the vault's top folder; empty when the
-   * import stopped before it had one.
-   */
-  name: string;
+  /** The name each chosen item took in the vault's top folder, for those that are there. */
+  names: string[];
   /** The files that went in. */
   imported: number;
   /** The unlock found the storage value and its copy differing, and reset both, as every unlock does. */
@@ -55,10 +48,12 @@ export interface ImportedInto extends ImportEnding {
 /** {@link ImportedInto} from the wire; a missing or odd field reads as nothing to report. */
 export function parseImportedInto(raw: unknown): ImportedInto {
   const body = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-  const { name, imported } = body;
+  const { names, imported } = body;
   return {
     ...parseImportEnding(body),
-    name: typeof name === "string" ? name : "",
+    names: Array.isArray(names)
+      ? names.filter((name): name is string => typeof name === "string")
+      : [],
     imported:
       typeof imported === "number" && Number.isFinite(imported)
         ? Math.max(0, Math.floor(imported))
@@ -70,24 +65,40 @@ export function parseImportedInto(raw: unknown): ImportedInto {
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
 
+/** What is in the vault: one item by the name it took there, several by how many they are. */
+function landedText({ names, imported }: ImportedInto, name: string, t: Translate): string {
+  if (names.length === 0) return t("toast.import_into_done_nothing", { name });
+  const count = String(imported);
+  if (names.length === 1) {
+    const landed = names[0];
+    return imported === 1
+      ? t("toast.import_into_done_one", { name, landed })
+      : t("toast.import_into_done", { name, landed, count });
+  }
+  const items = String(names.length);
+  return imported === 1
+    ? t("toast.import_into_done_items_one", { name, items })
+    : t("toast.import_into_done_items", { name, items, count });
+}
+
 /**
  * What the import did: the files that came in and those left out, or the
  * stop, with the files that did not get in; then what to know of the files
  * that did ({@link importNotesText}).
  */
 function importedIntoLine(result: ImportedInto, name: string, t: Translate): string {
-  const landed = result.name;
   const notes = importNotesText(result, t);
   if (result.stopped) {
-    if (result.imported === 0) return t("toast.import_into_stopped_nothing", { name });
-    const stopped = t("toast.import_into_stopped", { name, landed });
+    const { imported } = result;
+    if (imported === 0) return t("toast.import_into_stopped_nothing", { name });
+    const stopped =
+      imported === 1
+        ? t("toast.import_into_stopped_one", { name })
+        : t("toast.import_into_stopped", { name, count: String(imported) });
     const out = importStoppedOutText(importStoppedOutCount(result), t);
     return [stopped, out, notes].filter(Boolean).join(" ");
   }
-  const done =
-    result.imported === 1
-      ? t("toast.import_into_done_one", { name, landed })
-      : t("toast.import_into_done", { name, landed, count: String(result.imported) });
+  const done = landedText(result, name, t);
   const leftOut = importLeftOutCount(result);
   const left =
     leftOut === 0

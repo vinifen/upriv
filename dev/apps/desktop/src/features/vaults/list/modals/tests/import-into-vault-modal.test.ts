@@ -2,7 +2,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VaultListItem, VaultPipelineListStatus, WindowFailure } from "@upriv/shared";
+import type {
+  ChosenItem,
+  VaultListItem,
+  VaultPipelineListStatus,
+  WindowFailure,
+} from "@upriv/shared";
 import type { ImportIntoJob } from "@upriv/shared/react";
 import { pressStop } from "@/lib/tests/pressStop";
 import { ImportIntoVaultModal } from "../ImportIntoVaultModal";
@@ -15,15 +20,10 @@ vi.mock("@/i18n", () => ({
   }),
 }));
 const services = vi.hoisted(() => ({
-  vault: { getSettings: vi.fn() },
-  create: {
-    selectImportPackageForProbe: vi.fn(),
-    selectImportFolder: vi.fn(),
-  },
+  vault: { getSettings: vi.fn(), pickImportItems: vi.fn() },
 }));
 vi.mock("@/platform/services", () => ({
   useVaultService: () => services.vault,
-  useCreateVaultService: () => services.create,
   useOptionalClipboardService: () => null,
 }));
 
@@ -36,7 +36,8 @@ const CLOSED: VaultListItem = {
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
 };
 
-const PHOTOS = { path: "/home/a/Photos", fileName: "Photos" };
+const PHOTOS: ChosenItem = { path: "/home/a/Photos", name: "Photos", kind: "folder" };
+const TRIP: ChosenItem = { path: "/home/a/trip.pdf", name: "trip.pdf", kind: "file" };
 
 const NO_FAILURE: WindowFailure = { passwordError: null, reason: null };
 
@@ -75,7 +76,7 @@ function show(
 const RUNNING: ImportIntoJob = {
   vaultId: "notes",
   vaultName: "Notes",
-  sourceName: "Photos",
+  items: [PHOTOS, TRIP],
   id: "job-1",
   startedAt: Date.now(),
   progress: { bytesDone: 0, bytesTotal: 0, stoppable: true },
@@ -94,11 +95,18 @@ function backupSwitch(): HTMLButtonElement {
   return screen.getByRole("switch", { name: "modal.import_into.backup" });
 }
 
-async function chooseFolder() {
-  services.create.selectImportFolder.mockResolvedValue(PHOTOS);
-  fireEvent.click(screen.getByRole("button", { name: "modal.import_into.choose_folder" }));
-  await screen.findByText("modal.import_into.lands Photos Photos_2");
+async function choose(items: ChosenItem[], button = "chosen_items.files") {
+  services.vault.pickImportItems.mockResolvedValueOnce(items);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: button }));
+  });
 }
+
+function removeButton(name: string): HTMLButtonElement {
+  return screen.getByRole("button", { name: `chosen_items.remove ${name}` });
+}
+
+const chooseFolder = () => choose([PHOTOS], "chosen_items.folder");
 
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -111,15 +119,17 @@ beforeAll(() => {
 beforeEach(() => {
   services.vault.getSettings.mockReset();
   services.vault.getSettings.mockResolvedValue(settings(true));
-  services.create.selectImportPackageForProbe.mockReset();
-  services.create.selectImportFolder.mockReset();
+  services.vault.pickImportItems.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("ImportIntoVaultModal", () => {
   it("asks for the password above the choice, and imports once both are there", async () => {
     const { onImport } = show();
-    const chooseFile = screen.getByRole("button", { name: "modal.import_into.choose_file" });
+    const chooseFile = screen.getByRole("button", { name: "chosen_items.files" });
     expect(
       passwordField().compareDocumentPosition(chooseFile) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -129,21 +139,75 @@ describe("ImportIntoVaultModal", () => {
     await chooseFolder();
     await waitFor(() => expect(importButton().disabled).toBe(false));
     fireEvent.click(importButton());
+    expect(onImport).toHaveBeenCalledWith(CLOSED, { items: [PHOTOS], backup: true }, "secret");
+  });
+
+  it("adds what each screen answers after what is there, each item once", async () => {
+    const { onImport, onClearFailure } = show();
+    fireEvent.change(passwordField(), { target: { value: "secret" } });
+    await chooseFolder();
+    await choose([TRIP, PHOTOS]);
+    await choose([]);
+    expect(services.vault.pickImportItems.mock.calls).toEqual([
+      ["folder", "vault.import.pick_folder_title"],
+      ["file", "vault.import.pick_files_title"],
+      ["file", "vault.import.pick_files_title"],
+    ]);
+    expect(screen.getAllByText("/home/a")).toHaveLength(2);
+    // No reason was shown, so there is none to clear.
+    expect(onClearFailure).toHaveBeenCalledTimes(1);
+    fireEvent.click(importButton());
     expect(onImport).toHaveBeenCalledWith(
       CLOSED,
-      { source: { path: "/home/a/Photos", name: "Photos", kind: "folder" }, backup: true },
+      { items: [PHOTOS, TRIP], backup: true },
       "secret",
     );
   });
 
-  it("names where a chosen file lands, numbered before its extension", async () => {
-    services.create.selectImportPackageForProbe.mockResolvedValue({
-      path: "/home/a/photo.jpg",
-      fileName: "photo.jpg",
+  it("takes an item off the list, and waits once none is left", async () => {
+    const { onImport } = show();
+    fireEvent.change(passwordField(), { target: { value: "secret" } });
+    await choose([TRIP, PHOTOS]);
+    fireEvent.click(removeButton("trip.pdf"));
+    expect(screen.queryByText("trip.pdf")).toBeNull();
+    fireEvent.click(importButton());
+    expect(onImport).toHaveBeenCalledWith(CLOSED, { items: [PHOTOS], backup: true }, "secret");
+    fireEvent.click(removeButton("Photos"));
+    expect(importButton().disabled).toBe(true);
+  });
+
+  it("takes dropped files and folders, and says when a drop tells no path", async () => {
+    vi.stubGlobal("upriv", {
+      getPathForFile: (file: File) => (file.name === "nowhere" ? "" : `/home/a/${file.name}`),
+      classifyDroppedPath: async (path: string) => (path.endsWith("Photos") ? "directory" : "file"),
     });
-    show();
-    fireEvent.click(screen.getByRole("button", { name: "modal.import_into.choose_file" }));
-    await screen.findByText("modal.import_into.lands photo.jpg photo_2.jpg");
+    const { onImport } = show();
+    fireEvent.change(passwordField(), { target: { value: "secret" } });
+    const drop = async (names: string[]) =>
+      act(async () => {
+        fireEvent.drop(screen.getByText("chosen_items.drop"), {
+          dataTransfer: {
+            files: names.map((name) => new File([], name)),
+            items: [],
+            getData: () => "",
+          },
+        });
+      });
+    await drop(["Photos", "trip.pdf"]);
+    await screen.findByText("trip.pdf");
+    fireEvent.click(importButton());
+    expect(onImport).toHaveBeenCalledWith(
+      CLOSED,
+      { items: [PHOTOS, TRIP], backup: true },
+      "secret",
+    );
+    // Only Overwrite files has what is dropped authorized to be overwritten.
+    expect(document.querySelector("[data-overwrite-drop]")).toBeNull();
+
+    await drop(["nowhere"]);
+    expect((await screen.findByRole("alert")).textContent).toBe("error.unexpected");
+    await choose([]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("starts the switch as the vault's backups are, and waits for that read", async () => {
@@ -204,7 +268,7 @@ describe("ImportIntoVaultModal", () => {
     expect(screen.queryByLabelText("modal.import_into.password")).toBeNull();
     update(null, { passwordError: "Wrong password.", reason: null });
     expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
-    expect(screen.getByText("modal.import_into.lands Photos Photos_2")).toBeTruthy();
+    expect(screen.getByText("Photos")).toBeTruthy();
     expect(backupSwitch().getAttribute("aria-checked")).toBe("false");
     expect(importButton().disabled).toBe(true);
 
@@ -234,8 +298,10 @@ describe("ImportIntoVaultModal", () => {
 
     fireEvent.click(backupSwitch());
     expect(onClearFailure).toHaveBeenCalledTimes(1);
-    await chooseFolder();
+    await choose([TRIP]);
     expect(onClearFailure).toHaveBeenCalledTimes(2);
+    fireEvent.click(removeButton("trip.pdf"));
+    expect(onClearFailure).toHaveBeenCalledTimes(3);
   });
 
   it("waits out of sight while a question shows, and comes back with what it holds", async () => {
@@ -248,7 +314,7 @@ describe("ImportIntoVaultModal", () => {
     update(null, { passwordError: "Wrong password.", reason: null });
     expect(passwordField().value).toBe("wrong");
     expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
-    expect(screen.getByText("modal.import_into.lands Photos Photos_2")).toBeTruthy();
+    expect(screen.getByText("Photos")).toBeTruthy();
   });
 
   it("waits while the vault is not closed, and says why", () => {
@@ -260,7 +326,9 @@ describe("ImportIntoVaultModal", () => {
   it("shows the import that runs, with Stop in Import's place", () => {
     const { onStop } = show({ job: RUNNING });
     expect(screen.queryByLabelText("modal.import_into.password")).toBeNull();
-    expect(screen.getByText("modal.import_into.running Photos")).toBeTruthy();
+    expect(screen.getByText("modal.import_into.running")).toBeTruthy();
+    expect(screen.getByText("trip.pdf")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^chosen_items.remove/ })).toBeNull();
     pressStop(screen.getByRole("button", { name: "action.stop" }));
     expect(onStop).toHaveBeenCalled();
   });

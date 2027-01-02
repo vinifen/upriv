@@ -1,3 +1,4 @@
+import type { DateOrder, TimeFormat } from "../format/datetime";
 import type { VaultListSortDirection, VaultListSortMode, VaultListViewMode } from "../vault-list";
 import {
   APP_BACKUP_LIST,
@@ -55,6 +56,10 @@ export interface AppSettings {
   ui: {
     locale: LocaleId;
     theme: UiTheme;
+    /** How the UI writes an hour. Default `24h`. */
+    time_format: TimeFormat;
+    /** What a date of the UI starts with. Default `day`. */
+    date_order: DateOrder;
     vault_list_sort: VaultListSortMode;
     vault_list_sort_direction: VaultListSortDirection;
     vault_list_view: VaultListViewMode;
@@ -152,6 +157,8 @@ export function appSettingsEqual(a: AppSettings, b: AppSettings): boolean {
   return (
     a.ui.locale === b.ui.locale &&
     a.ui.theme === b.ui.theme &&
+    a.ui.time_format === b.ui.time_format &&
+    a.ui.date_order === b.ui.date_order &&
     a.ui.vault_list_sort === b.ui.vault_list_sort &&
     a.ui.vault_list_sort_direction === b.ui.vault_list_sort_direction &&
     a.ui.vault_list_view === b.ui.vault_list_view &&

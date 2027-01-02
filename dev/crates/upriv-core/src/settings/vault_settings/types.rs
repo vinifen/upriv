@@ -73,7 +73,7 @@ pub struct VaultBackupSection {
     #[serde(default = "default_true")]
     pub skip_unchanged: bool,
     /// With `skip_unchanged`: files that did not change still get a zip while
-    /// no backup in the folder in use, a close's or a save, holds the vault as
+    /// no backup in the folder in use, pinned or not, holds the vault as
     /// it is (the store was rewritten since, or the zips that hold it are in
     /// another folder or gone). `false` skips every close of unchanged files.
     #[serde(default = "default_true")]

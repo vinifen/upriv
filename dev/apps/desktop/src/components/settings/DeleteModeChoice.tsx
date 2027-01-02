@@ -14,8 +14,8 @@ interface DeleteModeOptionsProps {
   /** What each mode is said to do: to a vault or data folder being deleted, or to what a vault lets go of. */
   describes: "vault_delete" | "data_folder_delete" | "setting";
   disabled?: boolean;
-  /** The group's name: the id of a heading that names it, or the name itself. */
-  name: { labelledBy: string } | { label: string };
+  /** The id of the heading that names the group. */
+  labelledBy: string;
 }
 
 /**
@@ -28,17 +28,12 @@ export function DeleteModeOptions({
   onChange,
   describes,
   disabled = false,
-  name,
+  labelledBy,
 }: DeleteModeOptionsProps) {
   const { t } = useTranslation();
   const groupName = useId();
   return (
-    <div
-      role="radiogroup"
-      aria-labelledby={"labelledBy" in name ? name.labelledBy : undefined}
-      aria-label={"label" in name ? name.label : undefined}
-      className="grid gap-2"
-    >
+    <div role="radiogroup" aria-labelledby={labelledBy} className="grid gap-2">
       {DELETE_MODES.map((mode) => (
         <PolicyRadioOption
           key={mode}
@@ -89,7 +84,7 @@ export function DeleteModeChoice({
         onChange={onChange}
         describes={describes}
         disabled={disabled}
-        name={{ labelledBy: headingId }}
+        labelledBy={headingId}
       />
       <p className="text-xs leading-relaxed text-on-surface-variant">
         {t("modal.delete_mode.note")}

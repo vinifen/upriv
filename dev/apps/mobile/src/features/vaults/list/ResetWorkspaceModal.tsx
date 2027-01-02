@@ -1,4 +1,4 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import {
@@ -8,6 +8,7 @@ import {
 } from "@upriv/shared";
 import { useWorkspaceReset, type WorkspaceResetBlock } from "@upriv/shared/react";
 import { Button, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useVaultFileSystemService } from "@/platform/services";
@@ -66,6 +67,7 @@ function ResetWorkspaceWindow({
       open
       title={t("modal.reset_workspace.title")}
       titleIcon={VAULT_SETTINGS_MENU_ICON.reset_workspace}
+      size="question"
       contextTitle={vault.displayName}
       onClose={resetting ? () => {} : onClose}
       dismissible={!resetting}

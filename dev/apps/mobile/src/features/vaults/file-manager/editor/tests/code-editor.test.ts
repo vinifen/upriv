@@ -8,6 +8,8 @@ const native = vi.hoisted(() => ({
   keepOutOfKeyboardLearning: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("upriv-core", () => ({ getUprivCoreNative: () => native }));
+const letters = vi.hoisted(() => ({ mark: 0 }));
+vi.mock("@/lib/textMetrics", () => ({ useTextMetricsMark: () => letters.mark }));
 vi.mock("react-native", () => ({
   ScrollView: "scroll-view",
   StyleSheet: { create: (styles: unknown) => styles },
@@ -22,23 +24,23 @@ let tree: ReactTestRenderer;
 const input = () => tree.root.findByType("input" as never).props as Record<string, never>;
 const focus = () =>
   act(() => (input().onFocus as (event: unknown) => void)({ nativeEvent: { target: 7 } }));
+const editor = (content: string) =>
+  createElement(CodeEditor, {
+    content,
+    shownContent: content,
+    ariaLabel: "Edit note.md",
+    wordWrap: true,
+    besideOutline: false,
+    matches: [],
+    activeMatchIndex: -1,
+    headingOffsets: [],
+    onChange: () => undefined,
+    onActiveHeading: () => undefined,
+    onUserScroll: () => undefined,
+  });
 const render = (content: string) =>
   act(() => {
-    tree = create(
-      createElement(CodeEditor, {
-        content,
-        shownContent: content,
-        ariaLabel: "Edit note.md",
-        wordWrap: true,
-        besideOutline: false,
-        matches: [],
-        activeMatchIndex: -1,
-        headingOffsets: [],
-        onChange: () => undefined,
-        onActiveHeading: () => undefined,
-        onUserScroll: () => undefined,
-      }),
-    );
+    tree = create(editor(content));
   });
 
 afterEach(() => {
@@ -57,5 +59,15 @@ describe("CodeEditor", () => {
     render("one\ntwo");
     focus();
     expect(native.setEmptyFieldLineHeight).not.toHaveBeenCalled();
+  });
+
+  it("keeps what was typed when the phone's letters change", () => {
+    render("one");
+    act(() => (input().onChangeText as (text: string) => void)("one draft"));
+    act(() => tree.update(editor("one draft")));
+    expect(input().children).toBe("one");
+    letters.mark = 1;
+    act(() => tree.update(editor("one draft")));
+    expect(input().children).toBe("one draft");
   });
 });

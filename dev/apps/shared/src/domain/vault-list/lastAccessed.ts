@@ -1,12 +1,13 @@
-import { formatIsoDate } from "../format/datetime";
+import { formatIsoDate, type DateFormat } from "../format/datetime";
 
-/** Prefer `lastAccessedAt` (locale-formatted). Fall back to a mock relative label. */
+/** Prefer `lastAccessedAt`, as `write` puts it. Fall back to a mock relative label. */
 export function vaultLastAccessedLabel(
   vault: { lastAccessedAt?: string; lastAccessedWhen?: string },
-  locale: string,
+  dateFormat: DateFormat,
+  write = formatIsoDate,
 ): string {
   const iso = vault.lastAccessedAt?.trim() ?? "";
-  if (iso) return formatIsoDate(iso, locale);
+  if (iso) return write(iso, dateFormat);
   const when = vault.lastAccessedWhen?.trim() ?? "";
   return when || "—";
 }

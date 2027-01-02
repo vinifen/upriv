@@ -1,8 +1,8 @@
 import type { DeleteMode } from "../delete-mode";
 import type { DeviceRef } from "../device";
-import type { ChoiceName, FolderState, FolderSwitch } from "../folder-lists";
+import type { FolderState, FolderSwitch } from "../folder-lists";
 
-/** One zip in the Backups window: the `backup_list` entry. */
+/** One zip in the Backups window: an entry of `backup_folder_list`. */
 export interface VaultBackupEntry {
   /** Selects this zip: `<folder>/rotating/<file>` or `<folder>/saves/<file>`, never a path. */
   key: string;
@@ -25,8 +25,8 @@ export interface VaultBackupEntry {
   /** ISO-8601 from `stamp`. */
   createdAt: string;
   sizeBytes: number;
-  /** A pin under `saves/`: keep-last never deletes it. */
-  saved: boolean;
+  /** In `saves/`: keep-last never deletes it. */
+  pinned: boolean;
   /** Where the zip is on this device. */
   path: string;
   /**
@@ -62,22 +62,46 @@ export interface BackupNameRoom {
   bytes: number;
 }
 
-/** Which folder a section shows. */
-export type BackupSectionKind =
-  | "default"
-  /** The folder this device writes to now, when it is not the default folder. */
-  | "in_use"
-  /** A folder that is not in use: Upriv writes nothing there, and deletes nothing on its own. */
-  | "other";
+/** The key of the default folder, `upriv-backups/<id>/` beside `.upriv`. */
+export const DEFAULT_BACKUP_FOLDER = "data";
 
-/** One folder's backups, and what that folder can do now. */
-export interface VaultBackupSection {
-  /** `data`, a folder reference, or `use`: names the folder for `backup_folder_forget`. */
+/** A folder of a vault's backups, as its record and this device's lists say. */
+export interface BackupFolder {
+  /** Names it in backup keys and in every call about it: `data`, or core's own reference. */
   folder: string;
-  kind: BackupSectionKind;
   path: string;
-  /** The device that wrote there; `null` for the default folder. */
+  /** The name the lists keep for it; empty when it has none. */
+  name: string;
+  /** The device that writes there; `null` for the default folder. */
   device: DeviceRef | null;
+  /** The vault's record names a zip there, or a delete that did not finish. */
+  recorded: boolean;
+}
+
+/** `backup_folders`, which asks no drive. */
+export interface BackupFolders {
+  /**
+   * The one this device used last, the default folder, the others the vault's
+   * record names, then the rest of this device's lists.
+   */
+  folders: BackupFolder[];
+  /** The folders of this device's lists, in the order a backup tries them, by key. */
+  order: string[];
+}
+
+/** `backup_folder_in_use`: where the vault's next backup goes, and whether it can take one. */
+export interface BackupFolderInUse {
+  folder: string;
+  status: FolderState;
+}
+
+/** `backup_folder_list`: what one folder holds of the vault's backups. */
+export interface BackupFolderListing {
+  folder: string;
+  /** Where the folder is now: a drive found at another letter or mount point counts. */
+  path: string;
+  /** The folder's own name, empty when it has none; `null` when it could not be read. */
+  name: string | null;
   status: FolderState;
   /** Its backups. A zip whose delete started is never one of them. */
   entries: VaultBackupEntry[];
@@ -89,8 +113,20 @@ export interface VaultBackupSection {
   unreadableCount: number;
 }
 
+/** A folder and what it answered. */
+export interface BackupFolderRead {
+  /** As it answered, once it did (`answeredBackupFolder`). */
+  folder: BackupFolder;
+  /** `null` until it answers the first time; kept while it is asked again. */
+  listing: BackupFolderListing | null;
+  /** Why the last call about it failed; `null` when it did not. */
+  error: unknown;
+  /** It is being asked. */
+  reading: boolean;
+}
+
 /**
- * A zip whose delete started (`backup_list` `deleting`): set aside as
+ * A zip whose delete started (`backup_folder_list` `deleting`): set aside as
  * `<name>.deleting`, or still under its name. A delete in the queue covers
  * it, or Continue and Delete now finish it.
  */
@@ -101,7 +137,7 @@ export interface VaultBackupDeleting {
   fileName: string;
   /** Its name, as `VaultBackupEntry.name` reads it. */
   name: string;
-  saved: boolean;
+  pinned: boolean;
   /** Of the file found; `0` when its folder could not be read. */
   sizeBytes: number;
   /** The mode it goes on with. */
@@ -116,24 +152,10 @@ export interface BackupDeleteOutcome {
   keptFolders: string[];
 }
 
-/** `backup_list`: one section per folder, the default folder first, then the folder in use. */
-export interface VaultBackupListing {
-  sections: VaultBackupSection[];
-}
-
 /** How many backups a folder holds. */
 export interface BackupsInFolder {
   folder: string;
   count: number;
-}
-
-/** One folder Move offers (`backup_destinations`). */
-export interface BackupDestination {
-  /** The folder that holds the vault's zips there: what `backup_move` takes. */
-  path: string;
-  choice: ChoiceName;
-  /** The folder the person added to the list; `null` for the default folder. */
-  folder: string | null;
 }
 
 /** The file an export of backups wrote into the folder the person chose. */

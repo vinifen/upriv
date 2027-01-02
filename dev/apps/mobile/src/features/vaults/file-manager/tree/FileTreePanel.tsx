@@ -2,10 +2,12 @@ import {
   memo,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type MutableRefObject,
+  type RefObject,
 } from "react";
 import {
   Animated,
@@ -14,7 +16,6 @@ import {
   FlatList,
   Pressable,
   StyleSheet,
-  Text,
   type TextInput,
   View,
   type GestureResponderEvent,
@@ -40,6 +41,7 @@ import {
   LOGICAL_FILE_NAME_MAX_BYTES,
   isTreeStatusRow,
   newFileName,
+  pathsActedOn,
   renameSelection,
   searchResultRows,
   selectableRowPaths,
@@ -56,9 +58,8 @@ import {
   type FileProblemMark,
   type FolderPresence,
 } from "@upriv/shared";
-import { useElapsed, useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
-import { Icon } from "@/components/icons";
-import { usePulseOpacity } from "@/hooks/usePulseOpacity";
+import { useElapsed, useSearchCollapsedFolders } from "@upriv/shared/react";
+import { Icon, type IconName } from "@/components/icons";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import {
   Button,
@@ -69,8 +70,11 @@ import {
   JobStopButton,
   type DropdownMenuItem,
   type DropdownPanelHandle,
+  Skeleton,
+  SkeletonBar,
 } from "@/components/ui";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
+import { Text, textRow } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii } from "@/theme/tokens";
@@ -81,8 +85,17 @@ import { ExplorerActions, TOOL_BUTTON_SIZE } from "./ExplorerActions";
 import { ExplorerSearch, ExplorerSearchToggle } from "./ExplorerSearch";
 import { useExplorerSearchFocus } from "./useExplorerSearchFocus";
 
+/** The name field open in a row of the explorer. */
+export interface RenameFieldHandle {
+  /** Leave the field: its name is saved, or dropped when it cannot be one. */
+  finish: () => void;
+}
+
 interface FileTreePanelProps {
   fm: FileManagerApi;
+  /** This vault's file manager is the one on screen, so Back is its own. */
+  active: boolean;
+  renameFieldRef: RefObject<RenameFieldHandle>;
 }
 
 /** Icon + "Explorer" hide the explorer; the icon alone (in the tab bar) shows it again. */
@@ -152,6 +165,8 @@ interface FileTreeRowActions {
   isDragging: () => boolean;
 }
 
+const NO_DRAG = { paths: [], target: null } as const;
+const SELECTION_ACTION_HIT_SLOP = { top: 4, bottom: 4, left: 0, right: 0 } as const;
 const DEPTH_INDENT = 10;
 const TWISTIE = 14;
 const ROOT_DROP_KEY = "/";
@@ -168,12 +183,10 @@ const TOOLBAR_SEARCH_GAP = 8;
 const TOOLBAR_ONE_ROW_MIN_WIDTH = TOOL_BUTTON_SIZE * 6 + TOOLBAR_SEARCH_GAP;
 const TOOLBAR_PADDING_X = 4;
 
-export function FileTreePanel({ fm }: FileTreePanelProps) {
+export function FileTreePanel({ fm, active, renameFieldRef }: FileTreePanelProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { workspace, movePaths, selecting } = fm;
-  // A tree that loads fast never flashes its skeleton.
-  const treeLoading = useOperationLimit(fm.treeStatus === "loading");
+  const { workspace, selecting } = fm;
   const refreshSpin = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!fm.refreshing) {
@@ -205,12 +218,10 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const [toolbarWrapped, setToolbarWrapped] = useState(false);
   const fmRef = useRef(fm);
   fmRef.current = fm;
-  const dragSourceRef = useRef<string | null>(null);
+  /** The row held, and what its drag moves: that row, or the whole group it is in. */
+  const dragRef = useRef<{ source: string; paths: readonly string[] } | null>(null);
   /** Held here, not in the workspace: a drop target change draws the explorer, not the editor. */
-  const [drag, setDrag] = useState<{ source: string | null; target: string | null }>({
-    source: null,
-    target: null,
-  });
+  const [drag, setDrag] = useState<{ paths: readonly string[]; target: string | null }>(NO_DRAG);
   const toggleFolderRef = useRef<(path: string) => void>(() => undefined);
   const [rowActions] = useState<FileTreeRowActions>(() => ({
     activate: (path, isFolder) => {
@@ -248,7 +259,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     toggleFolder: (path) => toggleFolderRef.current(path),
     showToast: (message) => fmRef.current.showToast(message),
     copyText: (text) => fmRef.current.copyText(text),
-    isDragging: () => dragSourceRef.current !== null,
+    isDragging: () => dragRef.current !== null,
   }));
 
   const { explorerSearchOpen: searchOpen, explorerSearchQuery: search } = workspace;
@@ -336,6 +347,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const dropTargetRef = useRef<string | null>(null);
   const dragMovedRef = useRef(false);
   const folderPathsRef = useRef<Set<string>>(new Set());
+  const selectableRef = useRef<ReadonlySet<string>>(new Set());
 
   const folderPaths = useMemo(
     () =>
@@ -378,14 +390,15 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     });
   }, []);
 
+  const isDragging = drag.paths.length > 0;
   useEffect(() => {
-    if (!drag.source) return;
+    if (!isDragging) return;
     refreshDropRects();
-  }, [drag.source, entries, refreshDropRects]);
+  }, [entries, isDragging, refreshDropRects]);
 
   const hitDropFolder = useCallback((pageX: number, pageY: number): string | null => {
-    const source = dragSourceRef.current;
-    if (!source) return null;
+    const dragged = dragRef.current?.paths;
+    if (!dragged) return null;
     const rootRect = dropRectsRef.current.get(ROOT_DROP_KEY);
     if (!rootRect || !pointInHitRect(pageX, pageY, rootRect)) return null;
 
@@ -397,23 +410,24 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     );
 
     const folder = bestKey ? dropFolderForRow(bestKey, folderPathsRef.current) : ROOT_DROP_KEY;
-    if (!folder || isDescendantPath(source, folder)) return null;
+    if (!folder || dragged.some((path) => isDescendantPath(path, folder))) return null;
     return folder;
   }, []);
 
   const clearDrag = useCallback(() => {
-    dragSourceRef.current = null;
+    dragRef.current = null;
     dropTargetRef.current = null;
     dragMovedRef.current = false;
-    setDrag({ source: null, target: null });
+    setDrag(NO_DRAG);
   }, []);
 
   const onDragStart = useCallback(
-    (path: string) => {
-      dragSourceRef.current = path;
+    (source: string) => {
+      const paths = pathsActedOn(source, fmRef.current.workspace.selectedPaths);
+      dragRef.current = { source, paths };
       dropTargetRef.current = null;
       dragMovedRef.current = false;
-      setDrag({ source: path, target: null });
+      setDrag({ paths, target: null });
       refreshDropRects();
     },
     [refreshDropRects],
@@ -421,13 +435,13 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
 
   const onDragMove = useCallback(
     (event: GestureResponderEvent) => {
-      const source = dragSourceRef.current;
-      if (!source) return;
+      const dragged = dragRef.current;
+      if (!dragged) return;
       dragMovedRef.current = true;
       const target = hitDropFolder(event.nativeEvent.pageX, event.nativeEvent.pageY);
       if (dropTargetRef.current !== target) {
         dropTargetRef.current = target;
-        setDrag({ source, target });
+        setDrag({ paths: dragged.paths, target });
       }
     },
     [hitDropFolder],
@@ -435,33 +449,40 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
 
   /**
    * The finger left the screen. Release and touch end both land here, whichever
-   * comes first ends the drag. A long press that never moved is not a drop.
+   * comes first ends the drag. A long press that never moved is not a drop:
+   * while selecting, it toggles its row as a tap does. Once its group moved,
+   * the selection mode ends.
    */
   const onDragLift = useCallback(
     (event: GestureResponderEvent) => {
-      const source = dragSourceRef.current;
-      if (!source) return;
+      const dragged = dragRef.current;
+      if (!dragged) return;
+      const { selecting, workspace, movePaths, stopSelecting, dispatch } = fmRef.current;
       if (dragMovedRef.current) {
         const { pageX, pageY } = event.nativeEvent;
         const target = dropTargetRef.current ?? hitDropFolder(pageX, pageY);
-        if (target && !isDescendantPath(source, target) && getParentPath(source) !== target) {
-          movePaths([source], target);
+        const ofGroup = selecting && workspace.selectedPaths.includes(dragged.source);
+        if (target) {
+          void movePaths(dragged.paths, target).then((moved) => {
+            if (moved && ofGroup) stopSelecting();
+          });
         }
+      } else if (selecting && selectableRef.current.has(dragged.source)) {
+        dispatch({ type: "toggle_selected", path: dragged.source });
       }
       clearDrag();
     },
-    [clearDrag, hitDropFolder, movePaths],
+    [clearDrag, hitDropFolder],
   );
 
   /** A new touch during a drag means the last one's end never arrived. */
   const dropUnfinishedDrag = useCallback(() => {
-    if (dragSourceRef.current) clearDrag();
+    if (dragRef.current) clearDrag();
     return false;
   }, [clearDrag]);
 
-  const captureDragMove = useCallback(() => dragSourceRef.current !== null, []);
+  const captureDragMove = useCallback(() => dragRef.current !== null, []);
 
-  const isDragging = drag.source !== null;
   const rootDropActive = drag.target === ROOT_DROP_KEY;
   const setRootDropRef = useCallback(
     (node: View | null) => {
@@ -473,7 +494,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     remeasureDropTarget(ROOT_DROP_KEY);
   }, [remeasureDropTarget]);
   const dropTargetPath = drag.target && drag.target !== ROOT_DROP_KEY ? drag.target : null;
-  const dragSourcePath = drag.source;
+  const dragged = useMemo(() => new Set(drag.paths), [drag.paths]);
   const dropZoneEndPath = useMemo(() => {
     if (!dropTargetPath) return null;
     let last: string | null = null;
@@ -497,16 +518,30 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     [entries, pendingImportPaths],
   );
   const selectableSet = useMemo(() => new Set(selectable), [selectable]);
+  selectableRef.current = selectableSet;
 
   // Android Back leaves the selection mode before it closes anything else.
   useEffect(() => {
-    if (!selecting) return;
+    if (!selecting || !active) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       fmRef.current.stopSelecting();
       return true;
     });
     return () => sub.remove();
-  }, [selecting]);
+  }, [active, selecting]);
+
+  // And a name being typed before that. A name whose row is not in the list
+  // has no field to leave.
+  const isRenaming = renamingPath !== null;
+  useEffect(() => {
+    if (!isRenaming || !active) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      const field = renameFieldRef.current;
+      field?.finish();
+      return field !== null;
+    });
+    return () => sub.remove();
+  }, [active, isRenaming, renameFieldRef]);
 
   // Stable while nothing a row shows changed, so typing does not draw the list.
   const renderItem = useCallback<ListRenderItem<ExplorerRow>>(
@@ -548,7 +583,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
           )}
           isRenaming={renamingPath === item.path}
           isNewFile={namingNewFile && renamingPath === item.path}
-          isDragging={dragSourcePath === item.path}
+          isDragging={dragged.has(item.path)}
           inDropZone={inDropZone}
           dropZoneStart={inDropZone && item.path === dropTargetPath}
           dropZoneEnd={inDropZone && item.path === dropZoneEndPath}
@@ -561,6 +596,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
           problemMark={fileProblemMark(problems, item.path)}
           depth={item.depth}
           actions={rowActions}
+          renameFieldRef={renameFieldRef}
           registerDropTarget={registerDropTarget}
           remeasureDropTarget={remeasureDropTarget}
           onDragStart={onDragStart}
@@ -574,7 +610,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       clearDrag,
       dirty,
       dirtyPaths,
-      dragSourcePath,
+      dragged,
       dropTargetPath,
       dropZoneEndPath,
       expanded,
@@ -588,6 +624,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       processingImportPaths,
       registerDropTarget,
       remeasureDropTarget,
+      renameFieldRef,
       renamingPath,
       rowActions,
       searchCollapsed,
@@ -606,7 +643,10 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     <View style={[styles.panel, paneStyle, { backgroundColor: colors.surfaceContainer }]}>
       {/*
         Search follows the label, apart from the actions. The label truncates
-        first; once only its icon is left, the actions wrap by group (create, import).
+        first; once only its icon is left, the actions wrap by group (create,
+        import), under the search field, and the search button ends the label's
+        row. The actions change place, never the field, so what is being typed
+        keeps its focus.
       */}
       <View
         style={styles.toolbar}
@@ -618,7 +658,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
         }
       >
         <ExplorerToggle fm={fm} showLabel />
-        <View style={styles.toolbarSearch}>
+        <View style={[styles.toolbarSearch, toolbarWrapped ? null : styles.toolbarSearchGap]}>
           {osFolderAvailable ? (
             <Pressable
               accessibilityRole="button"
@@ -638,17 +678,24 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
             onToggle={fm.explorerSearch.toggle}
           />
         </View>
-        <View style={[styles.toolbarActions, toolbarWrapped && styles.toolbarActionsWrapped]}>
-          <ExplorerActions fm={fm} variant="toolbar" wrapped={toolbarWrapped} />
-        </View>
+        {toolbarWrapped ? null : (
+          <View style={styles.toolbarActions}>
+            <ExplorerActions fm={fm} variant="toolbar" />
+          </View>
+        )}
+        {searchOpen ? (
+          <ExplorerSearch
+            inputRef={searchInputRef}
+            query={search}
+            onQueryChange={(query) => fm.dispatch({ type: "set_explorer_search_query", query })}
+          />
+        ) : null}
+        {toolbarWrapped ? (
+          <View style={[styles.toolbarActions, styles.toolbarActionsWrapped]}>
+            <ExplorerActions fm={fm} variant="toolbar" wrapped />
+          </View>
+        ) : null}
       </View>
-      {searchOpen ? (
-        <ExplorerSearch
-          inputRef={searchInputRef}
-          query={search}
-          onQueryChange={(query) => fm.dispatch({ type: "set_explorer_search_query", query })}
-        />
-      ) : null}
       {folderPresence?.get("/") === "none" ? (
         <Text style={[styles.folderEmpty, { color: colors.onSurfaceVariant }]}>
           {t("modal.file_manager.explorer.folder_empty")}
@@ -678,9 +725,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
         style={[styles.listShell, rootDropActive ? { borderColor: colors.accent } : null]}
       >
         {fm.treeStatus === "loading" ? (
-          treeLoading.visible ? (
-            <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
-          ) : null
+          <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
         ) : fm.treeStatus === "error" ? (
           <View accessibilityRole="alert" style={styles.loadError}>
             <Text style={[styles.loadErrorText, { color: colors.onSurfaceVariant }]}>
@@ -724,7 +769,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
                     />
                   </View>
                 ) : (
-                  <SearchWaiting label={t("modal.file_manager.explorer.loading")} />
+                  <FileTreeSkeleton label={t("modal.file_manager.explorer.loading")} />
                 )
               ) : searching ? (
                 <Text
@@ -757,8 +802,9 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
 
 /**
  * The selection mode's bar at the foot of the explorer, so the rows above it
- * never move: the count, a box that selects every row of the list, and what
- * the group can do.
+ * never move: a box that selects every row of the list, the count, what the
+ * group can do, and the X that leaves it. One row, which wraps only where the
+ * explorer is too narrow for it.
  */
 function SelectionBar({ fm, selectable }: { fm: FileManagerApi; selectable: readonly string[] }) {
   const { t } = useTranslation();
@@ -776,7 +822,7 @@ function SelectionBar({ fm, selectable }: { fm: FileManagerApi; selectable: read
       accessibilityLabel={t("modal.file_manager.selection.label")}
       style={[styles.selectionBar, { borderTopColor: colors.outlineVariant }]}
     >
-      <View style={styles.selectionHead}>
+      <View style={styles.selectionCount}>
         <Checkbox
           checked={all}
           indeterminate={!all && count > 0}
@@ -795,53 +841,75 @@ function SelectionBar({ fm, selectable }: { fm: FileManagerApi; selectable: read
         />
         <Text
           accessibilityLiveRegion="polite"
-          style={[styles.selectionCount, { color: colors.onSurface }]}
+          style={[styles.selectionCountText, { color: colors.onSurface }]}
           numberOfLines={1}
         >
           {count === 1
             ? t("modal.file_manager.selection.count_one")
             : t("modal.file_manager.selection.count", { count: String(count) })}
         </Text>
-        <Button
-          label={t("modal.file_manager.selection.done")}
-          variant="ghost"
-          size="sm"
-          onPress={fm.stopSelecting}
-        />
       </View>
       <View style={styles.selectionActions}>
         {unsaved.length > 0 ? (
-          <Button
+          <SelectionAction
+            icon="save"
             label={t("modal.file_manager.context.save_all", { count: String(unsaved.length) })}
-            variant="ghost"
-            size="sm"
             onPress={() => void fm.saveFiles(unsaved)}
           />
         ) : null}
         {sendable ? (
-          <Button
+          <SelectionAction
+            icon="arrow-up"
             label={t("modal.file_manager.context.send_to_folder")}
-            variant="ghost"
-            size="sm"
             onPress={() => void fm.sendToFolder(group)}
           />
         ) : null}
         {removable ? (
-          <Button
+          <SelectionAction
+            icon="arrow-down"
             label={t("modal.file_manager.context.remove_from_folder")}
-            variant="ghost"
-            size="sm"
             onPress={() => void fm.removeFromFolder(group)}
           />
         ) : null}
-        <Button
+        <SelectionAction
+          icon="trash"
+          tone="danger"
           label={t("modal.file_manager.context.delete_count", { count: String(group.length) })}
-          variant="danger"
-          size="sm"
           onPress={() => fm.requestDelete(group)}
+        />
+        <SelectionAction
+          icon="close"
+          label={t("modal.file_manager.selection.close")}
+          onPress={fm.stopSelecting}
         />
       </View>
     </View>
+  );
+}
+
+/** An action on the group, with the icon its row menu gives it. */
+function SelectionAction({
+  icon,
+  label,
+  tone,
+  onPress,
+}: {
+  icon: IconName;
+  label: string;
+  tone?: "danger";
+  onPress: () => void;
+}) {
+  return (
+    <IconButton
+      icon={icon}
+      label={label}
+      size={16}
+      tone={tone}
+      onPress={onPress}
+      // No slop to the sides, where the next action is.
+      hitSlop={SELECTION_ACTION_HIT_SLOP}
+      style={styles.selectionAction}
+    />
   );
 }
 
@@ -991,16 +1059,10 @@ const TREE_SKELETON_ROWS = [
   { depth: 0, width: 96 },
 ] as const;
 
-/** A search on its way to core: the loading skeleton, once it takes longer than a moment. */
-function SearchWaiting({ label }: { label: string }) {
-  const { visible } = useOperationLimit(true);
-  return visible ? <FileTreeSkeleton label={label} /> : null;
-}
-
 /**
  * The row under an expanded folder core has not listed yet: a one-row
- * skeleton, at once and as tall as a row, so the rows that land take its place
- * without moving anything; or why the listing failed, with Retry.
+ * skeleton, as tall as a row, so the rows that land take its place without
+ * moving anything; or why the listing failed, with Retry.
  */
 function FolderStatusRow({
   path,
@@ -1015,21 +1077,14 @@ function FolderStatusRow({
 }) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const pulse = usePulseOpacity();
   if (status === "loading") {
-    const fill = { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) };
     return (
-      <Animated.View
-        accessible
-        accessibilityRole="progressbar"
-        accessibilityLabel={t("modal.file_manager.explorer.loading")}
-        accessibilityState={{ busy: true }}
-        style={[styles.row, { paddingLeft: depth * DEPTH_INDENT + 2, opacity: pulse }]}
+      <Skeleton
+        label={t("modal.file_manager.explorer.loading")}
+        style={[styles.row, { paddingLeft: depth * DEPTH_INDENT + 2 }]}
       >
-        <View style={{ width: TWISTIE }} />
-        <View style={[styles.skeletonIcon, fill]} />
-        <View style={[styles.skeletonBar, fill, { width: 96 }]} />
-      </Animated.View>
+        <TreeRowSkeleton width={96} />
+      </Skeleton>
     );
   }
   return (
@@ -1045,26 +1100,29 @@ function FolderStatusRow({
   );
 }
 
-function FileTreeSkeleton({ label }: { label: string }) {
+/** An icon and a name on their way, in the columns of a row. */
+function TreeRowSkeleton({ width }: { width: number }) {
   const { colors } = useTheme();
-  const pulse = usePulseOpacity();
-  const fill = { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) };
   return (
-    <Animated.View
-      accessible
-      accessibilityRole="progressbar"
-      accessibilityLabel={label}
-      accessibilityState={{ busy: true }}
-      style={{ opacity: pulse }}
-    >
+    <>
+      <View style={{ width: TWISTIE }} />
+      <View
+        style={[styles.skeletonIcon, { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) }]}
+      />
+      <SkeletonBar width={width} />
+    </>
+  );
+}
+
+function FileTreeSkeleton({ label }: { label: string }) {
+  return (
+    <Skeleton label={label}>
       {TREE_SKELETON_ROWS.map((row, index) => (
         <View key={index} style={[styles.row, { paddingLeft: row.depth * DEPTH_INDENT + 2 }]}>
-          <View style={{ width: TWISTIE }} />
-          <View style={[styles.skeletonIcon, fill]} />
-          <View style={[styles.skeletonBar, fill, { width: row.width }]} />
+          <TreeRowSkeleton width={row.width} />
         </View>
       ))}
-    </Animated.View>
+    </Skeleton>
   );
 }
 
@@ -1100,6 +1158,7 @@ interface FileTreeRowProps {
   problemMark: FileProblemMark | null;
   depth: number;
   actions: FileTreeRowActions;
+  renameFieldRef: RefObject<RenameFieldHandle>;
   registerDropTarget: (path: string, node: View | null) => void;
   remeasureDropTarget: (path: string) => void;
   onDragStart: (path: string) => void;
@@ -1134,6 +1193,7 @@ const FileTreeRow = memo(function FileTreeRow({
   problemMark,
   depth,
   actions,
+  renameFieldRef,
   registerDropTarget,
   remeasureDropTarget,
   onDragStart,
@@ -1153,6 +1213,11 @@ const FileTreeRow = memo(function FileTreeRow({
     actions.activate(path, isFolder);
   };
   const onCancelRename = actions.cancelRename;
+  const finishRename = () => {
+    if (renameError) onCancelRename();
+    else actions.commitRename(path, typedName, false);
+  };
+  useImperativeHandle(isRenaming ? renameFieldRef : null, () => ({ finish: finishRename }));
 
   const setDropRef = useCallback(
     (node: View | null) => {
@@ -1218,9 +1283,9 @@ const FileTreeRow = memo(function FileTreeRow({
     armedRef.current = false;
     movedRef.current = false;
     clearLongPressTimer();
-    // No drag while selecting: a tap only toggles.
-    if (callbacksRef.current.selecting) return;
     longPressTimerRef.current = setTimeout(() => {
+      // The chevron is a button of its own while selecting.
+      if (chevronTouchRef.current) return;
       armedRef.current = true;
       callbacksRef.current.onDragStart(callbacksRef.current.path);
     }, FILE_MANAGER_LONG_PRESS_MS);
@@ -1242,6 +1307,8 @@ const FileTreeRow = memo(function FileTreeRow({
 
   const finishTouch = (cancelled: boolean, pageX: number | null, pageY: number | null) => {
     const wasArmed = armedRef.current;
+    const onChevron = chevronTouchRef.current;
+    chevronTouchRef.current = false;
     const start = touchStartRef.current;
     let wasMoved = movedRef.current;
     if (
@@ -1275,8 +1342,7 @@ const FileTreeRow = memo(function FileTreeRow({
       return;
     }
     if (callbacksRef.current.selecting) {
-      if (chevronTouchRef.current) chevronTouchRef.current = false;
-      else if (selectable) actions.toggleSelected(callbacksRef.current.path);
+      if (!onChevron && selectable) actions.toggleSelected(callbacksRef.current.path);
       return;
     }
     if (start && isDoubleTap()) {
@@ -1468,13 +1534,7 @@ const FileTreeRow = memo(function FileTreeRow({
               selection={selection}
               onSelectionChange={(event) => setSelection(event.nativeEvent.selection)}
               onFocus={() => setSelection(renameSelection(renameValue || name, isNewFile))}
-              onBlur={() => {
-                if (renameError) {
-                  onCancelRename();
-                  return;
-                }
-                actions.commitRename(path, typedName, false);
-              }}
+              onBlur={finishRename}
               onSubmitEditing={() => {
                 if (renameError) return;
                 actions.commitRename(path, typedName, isNewFile);
@@ -1483,6 +1543,7 @@ const FileTreeRow = memo(function FileTreeRow({
               blurOnSubmit={!isNewFile}
               autoCorrect={false}
               spellCheck={false}
+              // A touch anywhere else in the file manager leaves the field.
               onTouchStart={(event) => event.stopPropagation()}
               onKeyPress={({ nativeEvent }) => {
                 if (nativeEvent.key === "Escape") onCancelRename();
@@ -1512,12 +1573,7 @@ const FileTreeRow = memo(function FileTreeRow({
                 {t("modal.file_manager.import.folder_pending")}
               </Text>
             ) : isWalkPlaceholder ? (
-              <View
-                style={[
-                  styles.skeletonBar,
-                  { backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.2) },
-                ]}
-              />
+              <SkeletonBar width={96} />
             ) : (
               <Text
                 style={[
@@ -1583,14 +1639,18 @@ const FileTreeRow = memo(function FileTreeRow({
 const styles = StyleSheet.create({
   panel: { minHeight: 0, minWidth: 0, overflow: "hidden" },
   selectionBar: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 6,
-    paddingVertical: 4,
-    gap: 2,
+    paddingVertical: 2,
   },
-  selectionHead: { flexDirection: "row", alignItems: "center", gap: 6 },
-  selectionCount: { flex: 1, fontSize: 13, fontWeight: "600" },
-  selectionActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 },
+  selectionCount: { flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 6 },
+  selectionCountText: { flexShrink: 1, fontSize: 12, fontWeight: "600" },
+  selectionActions: { flexDirection: "row", alignItems: "center", marginLeft: "auto" },
+  selectionAction: { width: 34, height: 32, minWidth: 34, minHeight: 32, padding: 0 },
   toolbar: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1650,8 +1710,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     flexShrink: 0,
-    marginRight: TOOLBAR_SEARCH_GAP,
   },
+  toolbarSearchGap: { marginRight: TOOLBAR_SEARCH_GAP },
   toolbarRefresh: {
     width: TOOL_BUTTON_SIZE,
     height: TOOL_BUTTON_SIZE,
@@ -1667,7 +1727,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
-    minHeight: 26,
+    minHeight: 30,
     paddingVertical: 3,
     paddingRight: 4,
   },
@@ -1691,13 +1751,13 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   nameRow: {
+    ...textRow,
     flex: 1,
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
   },
-  skeletonBar: { height: 10, width: 96, borderRadius: 4 },
   skeletonIcon: { width: 14, height: 14, borderRadius: 3 },
   loadError: { alignItems: "flex-start", gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   loadErrorText: { fontSize: 12, lineHeight: 16 },
@@ -1759,7 +1819,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    minHeight: 26,
+    minHeight: 30,
     paddingVertical: 3,
   },
   folderStatusText: { flexShrink: 1, fontSize: 12, lineHeight: 16 },

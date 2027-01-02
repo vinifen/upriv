@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
@@ -24,7 +24,7 @@ export interface UseFolderSessionDraftOptions {
   service: FolderListService;
   /** The window shows the settings that hold the lists. Turning it off drops the draft. */
   open: boolean;
-  /** The vault whose lists they are; `null` for the app's. */
+  /** The vault whose lists they are, whose id a rename changes; `null` for the app's. */
   vault: string | null;
   hereId: DeviceId | null;
   saved: SettingsLists;
@@ -60,7 +60,10 @@ export function useFolderSessionDraft({
   onEdit,
 }: UseFolderSessionDraftOptions) {
   const [edits, setEdits] = useState<Partial<Record<FolderStatusList, SessionEdit<string>>>>({});
-  useEffect(() => setEdits({}), [open, vault]);
+  useEffect(() => setEdits({}), [open]);
+  /** Whose lists the open window shows; `undefined` while it is closed. */
+  const shown = useRef<string | null>();
+  shown.current = open ? vault : undefined;
   const unlocked = useSessionPick(service, "unlocked_folder", vault, open);
   const backups = useSessionPick(service, "backup_folder", vault, open);
 
@@ -89,13 +92,20 @@ export function useFolderSessionDraft({
   return {
     drafts,
     dirty: unlockedDraft.change !== undefined || backupsDraft.change !== undefined,
-    /** `vault` is the one the save left the lists in: a rename changes its id. */
+    /**
+     * Each choice is core's from here on, and no edit of the window, when it
+     * still shows those lists. `vault` is the one the save left them in: a
+     * rename changes its id.
+     */
     commit: async (vault: string | null) => {
-      for (const [list, { change }] of [
-        ["backup_folder", backupsDraft],
-        ["unlocked_folder", unlockedDraft],
+      for (const [list, { change }, { hold }] of [
+        ["backup_folder", backupsDraft, backups],
+        ["unlocked_folder", unlockedDraft, unlocked],
       ] as const) {
-        if (change !== undefined) await service.session(list, vault, change);
+        const pick = await service.session(list, vault, change);
+        if (shown.current !== vault) continue;
+        hold(pick);
+        setEdits((current) => ({ ...current, [list]: undefined }));
       }
     },
   };
@@ -108,14 +118,15 @@ interface HeldPick {
 
 const NO_PICK: HeldPick = { pick: null, failed: false };
 
-/** The choice core holds for this run in one list. */
+/** The choice core holds for this run in one list; `hold` takes the one a save left there. */
 export function useSessionPick(
   service: FolderListService,
   list: FolderStatusList,
   vault: string | null,
   enabled: boolean,
-): HeldPick {
+): HeldPick & { hold: (pick: SessionPick | null) => void } {
   const [held, setHeld] = useState(NO_PICK);
+  const hold = useCallback((pick: SessionPick | null) => setHeld({ pick, failed: false }), []);
   useEffect(() => {
     setHeld(NO_PICK);
     if (!enabled) return;
@@ -132,7 +143,7 @@ export function useSessionPick(
       current = false;
     };
   }, [enabled, list, service, vault]);
-  return held;
+  return { ...held, hold };
 }
 
 /** The choices of this run in the settings window around a list; `null` outside one. */

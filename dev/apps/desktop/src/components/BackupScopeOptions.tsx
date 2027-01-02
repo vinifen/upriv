@@ -1,5 +1,5 @@
 import { SettingsField } from "@/components/settings/vaultSettingsForm";
-import { Button, SwitchRow } from "@/components/ui";
+import { Button, Skeleton, SkeletonBar, SwitchRow } from "@/components/ui";
 import { useBackupScopeOptions } from "@upriv/shared/react";
 import { useBackupService } from "@/platform/services";
 import { useId } from "react";
@@ -7,6 +7,20 @@ import type { VaultExportInclude } from "@upriv/shared";
 import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
 type Scope = VaultExportInclude["backups"];
+
+/** The folder and the total on their way, two lines as tall as the text. */
+function SummarySkeleton() {
+  const { t } = useTranslation();
+  return (
+    <Skeleton label={t("modal.info.loading")}>
+      {["w-3/4", "w-1/3"].map((width) => (
+        <span key={width} className="flex h-[1.625em] items-center">
+          <SkeletonBar className={width} />
+        </span>
+      ))}
+    </Skeleton>
+  );
+}
 
 export function BackupScopeOptions({
   scope,
@@ -48,7 +62,7 @@ export function BackupScopeOptions({
               disabled={!!disabled || empty(value)}
               attention={shown?.attention}
               title={labels[value]}
-              description={details(value)}
+              description={details(value) ?? <SummarySkeleton />}
               footer={
                 shown ? (
                   <div className="grid gap-2">

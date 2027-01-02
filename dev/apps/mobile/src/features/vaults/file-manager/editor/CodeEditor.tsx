@@ -12,7 +12,6 @@ import {
 import {
   ScrollView,
   StyleSheet,
-  Text,
   type TextInput,
   View,
   type NativeScrollEvent,
@@ -22,6 +21,7 @@ import {
 } from "react-native";
 import { getUprivCoreNative } from "upriv-core";
 import { AppTextInput } from "@/components/ui/AppTextInput";
+import { Text } from "@/components/ui/Text";
 import {
   activeOutlineIndex,
   editorBlocks,
@@ -37,6 +37,7 @@ import {
   type TextMatch,
 } from "@upriv/shared";
 import { noteIdleActivity } from "@/lib/idleActivity";
+import { useTextMetricsMark } from "@/lib/textMetrics";
 import { useTheme } from "@/theme";
 import { colorAlpha } from "@/theme/tokens";
 
@@ -207,11 +208,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const resumeRef = useRef<{ selection: { start: number; end: number }; focused: boolean } | null>(
     null,
   );
-  // The wrap toggle moves the input to another parent, which mounts it again.
-  // It starts from what was typed, with the same caret and focus.
-  const [wrapAtStart, setWrapAtStart] = useState(wordWrap);
-  if (wrapAtStart !== wordWrap) {
-    setWrapAtStart(wordWrap);
+  // The wrap toggle moves the input to another parent, which mounts it again. A
+  // change of the phone's letters would put the text it started from back in it.
+  // For both it starts from what was typed, with the same caret and focus.
+  const metrics = useTextMetricsMark();
+  const [startedWith, setStartedWith] = useState({ wordWrap, metrics });
+  if (startedWith.wordWrap !== wordWrap || startedWith.metrics !== metrics) {
+    setStartedWith({ wordWrap, metrics });
     resumeRef.current = { selection: selectionRef.current, focused: focusedRef.current };
     setStart((current) => ({ text: typedRef.current, generation: current.generation + 1 }));
   }

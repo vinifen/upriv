@@ -44,7 +44,7 @@ import {
   VAULT_DELETE_HOLD_I18N_KEY,
   resolveVaultListStatus,
   vaultCanExport,
-  vaultCanSaveBackupNow,
+  vaultCanBackUpNow,
   RpcError,
   shouldBumpDataFolderEpoch,
   shouldRecordVaultHidden,
@@ -90,7 +90,7 @@ import {
   vaultRebuiltToast,
   backupExportedToast,
   backupsFollowLaterText,
-  backupSavedToast,
+  backedUpToast,
   vaultRowJobWork,
   windowFailure,
   windowShowsFailure,
@@ -130,7 +130,8 @@ import {
   useDeleteQueue,
   useVaultExportJob,
   useVaultRebuildJob,
-  useWindowSave,
+  type GroupSettings,
+  type NewGroup,
   type KdfChangeOutcome,
   type KdfChangeTarget,
   type PasswordChangeOutcome,
@@ -144,7 +145,7 @@ import { overwriteService } from "@/lib/rpc";
 import { CONTROL_HEIGHT_MD, MAX_WIDTH_VAULT_LIST, spacing } from "@/theme/tokens";
 import { useExportFolder } from "@/hooks/useExportFolder";
 import { useKeepAwakeWhile } from "@/hooks/useKeepAwakeWhile";
-import { createPickedFolderHold } from "@/lib/pickedFolderHold";
+import { chosenFolders, createPickedFolderHold } from "@/lib/pickedFolderHold";
 import { useVaultExportFolders } from "./useVaultExportFolders";
 import { useVaultLifecycle } from "@/features/vaults/lifecycle";
 import { useFileManager } from "@/features/vaults/file-manager";
@@ -169,7 +170,7 @@ interface AskedCreate {
 }
 
 export function useVaultListScreen() {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const vaultService = useVaultService();
   const vaultGroupService = useVaultGroupService();
   const lifecycleService = useVaultLifecycleService();
@@ -850,18 +851,18 @@ export function useVaultListScreen() {
   /** Runs that import again without the refused items. It holds the password, so it is no state. */
   const importIntoLeaveOutRef = useRef<(() => boolean) | null>(null);
   /**
-   * The grant of the picked folder an import into a vault reads, from Import
-   * until nothing of that import needs it: it ended, or the person answered
-   * its blocked items. The window holds the folder it shows on its own.
+   * The grants of the picked folders an import into a vault reads, from Import
+   * until nothing of that import needs them: it ended, or the person answered
+   * its blocked items. The window holds the folders it shows on its own.
    */
   const pickedFolderGrants = usePickedFolderGrants();
-  const [importIntoSource] = useState(() => createPickedFolderHold(pickedFolderGrants));
-  useEffect(() => () => importIntoSource.clear(), [importIntoSource]);
+  const [importIntoFolders] = useState(() => createPickedFolderHold(pickedFolderGrants));
+  useEffect(() => () => importIntoFolders.keep([]), [importIntoFolders]);
   const closeImportInto = (vaultId: string) =>
     setImportIntoVaultId((current) => (current === vaultId ? null : current));
   // The vault's rows and its Backups window change once the import closes it.
   const importIntoSettled = () => {
-    importIntoSource.clear();
+    importIntoFolders.keep([]);
     setBackupListRefresh((token) => token + 1);
     reloadVaults();
   };
@@ -884,7 +885,7 @@ export function useVaultListScreen() {
     },
     onFailed: (error, target) => {
       if (shouldBumpDataFolderEpoch(error)) {
-        importIntoSource.clear();
+        importIntoFolders.keep([]);
         closeImportInto(target.vaultId);
         void reportDataFolderIntegrityFailure(error);
         return;
@@ -906,16 +907,12 @@ export function useVaultListScreen() {
   const importIntoJob = importInto.job;
   /** Start the import the window chose. False, with a toast, while another runs. */
   const startImportInto = (vault: VaultListItem, choice: ImportIntoChoice, password: string) => {
-    const target = {
-      vaultId: vault.id,
-      vaultName: vault.displayName,
-      sourceName: choice.source.name,
-    };
+    const target = { vaultId: vault.id, vaultName: vault.displayName };
     if (!importInto.importInto(target, choice, password)) {
       show(t("toast.import_into_busy"));
       return false;
     }
-    importIntoSource.pick(choice.source.path);
+    importIntoFolders.keep(chosenFolders(choice.items));
     return true;
   };
   /** The new vaults a picked folder's import fills, made and taking files. */
@@ -927,10 +924,10 @@ export function useVaultListScreen() {
     backupService,
     jobs,
     {
-      onSaved: (vaultId, saved) => {
-        setVaultOutsideBackups(vaultId, saved.outsideBackups);
+      onBackedUp: (vaultId, written) => {
+        setVaultOutsideBackups(vaultId, written.outsideBackups);
         const name = vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId;
-        const toast = backupSavedToast(saved, name, t);
+        const toast = backedUpToast(written, name, t);
         show(toast.message, toast.durationMs);
         setBackupListRefresh((token) => token + 1);
       },
@@ -1346,8 +1343,8 @@ export function useVaultListScreen() {
   );
   const { start: startBackupMove } = backupMove;
   const handleBackupMove = useCallback(
-    (keys: readonly string[], destDir: string) => {
-      if (backupsVaultId !== null && !startBackupMove(backupsVaultId, keys, destDir)) {
+    (keys: readonly string[], folder: string) => {
+      if (backupsVaultId !== null && !startBackupMove(backupsVaultId, keys, folder)) {
         show(t("toast.backup_move_busy"));
       }
     },
@@ -1414,7 +1411,7 @@ export function useVaultListScreen() {
   const handleBackupWriteNow = useCallback(() => {
     const vault = backupsVault;
     if (!vault) return;
-    if (!vaultCanSaveBackupNow(vault, pipelineStatus)) return;
+    if (!vaultCanBackUpNow(vault, pipelineStatus)) return;
     backupJob.start(vault.id);
   }, [backupJob, backupsVault, pipelineStatus]);
 
@@ -1543,23 +1540,23 @@ export function useVaultListScreen() {
     groupChangeGenRef.current += 1;
   };
 
-  const groupWindow = {
-    onNotice: show,
-    onTimeout: dropLateGroupList,
-    onDataFolderLost: (error: unknown) => void reportDataFolderIntegrityFailure(error),
-    t,
-    errorKey: (error: unknown) => mobileErrorI18nKey(error),
-  };
-  const groupSave = useWindowSave({
-    ...groupWindow,
-    windowKey: settingsGroup?.id ?? null,
-    onClose: () => setSettingsGroup(null),
-  });
-  const groupDelete = useWindowSave({
-    ...groupWindow,
-    windowKey: deleteGroup?.id ?? null,
-    onClose: () => setDeleteGroup(null),
-  });
+  const handleSaveGroup = (groupId: string, groupSettings: GroupSettings) =>
+    runGroupChange(
+      async (generation) => {
+        await vaultGroupService.update({ id: groupId, ...groupSettings });
+        await applyListedIfCurrent(generation);
+      },
+      { notify: false },
+    );
+
+  const handleDeleteGroup = (groupId: string) =>
+    runGroupChange(
+      async (generation) => {
+        await vaultGroupService.delete(groupId);
+        await applyListedIfCurrent(generation);
+      },
+      { notify: false },
+    );
 
   const persistRootOrders = (nextGroups: VaultGroup[], previous: VaultGroup[]) => {
     const orders = nextGroups
@@ -1711,28 +1708,18 @@ export function useVaultListScreen() {
     });
   };
 
-  const handleCreateGroup = async (
-    displayName: string,
-    groupedVaultIds: string[] = [],
-    hidden = false,
-  ) => {
-    await runGroupChange(
+  const handleCreateGroup = (group: NewGroup) =>
+    runGroupChange(
       async (generation) => {
         const id = displayNameToGroupId(
-          displayName,
+          group.displayName,
           groupsRef.current.map((g) => g.id),
         );
-        await vaultGroupService.create({
-          id,
-          displayName,
-          vaults: [...groupedVaultIds],
-          hidden,
-        });
+        await vaultGroupService.create({ id, ...group });
         await applyListedIfCurrent(generation);
       },
       { notify: false },
     );
-  };
 
   const handleCommitGroupAssignment = async (
     vaultId: string,
@@ -1973,7 +1960,7 @@ export function useVaultListScreen() {
 
   /** Run the create of a vault whose row is listed. */
   const runCreate = ({ result, passwords, answers }: AskedCreate) => {
-    const welcome = buildVaultWelcomeFiles(result, { t, locale });
+    const welcome = buildVaultWelcomeFiles(result, { t, dateFormat, onPhone: true });
     const importPackage = createVaultImportPackage(result, passwords.archive);
     lifecycle.startCreatePipeline(
       result.vaultId,
@@ -2109,7 +2096,7 @@ export function useVaultListScreen() {
         setRefusedImportInto(null);
         if (leaveOut && !leaveOut()) {
           show(t("toast.import_into_busy"));
-          importIntoSource.clear();
+          importIntoFolders.keep([]);
         }
       },
       onClose: () => {
@@ -2120,7 +2107,7 @@ export function useVaultListScreen() {
         if (refusedImportInto) {
           importIntoLeaveOutRef.current = null;
           setRefusedImportInto(null);
-          importIntoSource.clear();
+          importIntoFolders.keep([]);
           return;
         }
         setLeftOutImports((waiting) => waiting.slice(1));
@@ -2161,7 +2148,6 @@ export function useVaultListScreen() {
     sortMode,
     sortDirection,
     viewMode,
-    showHidden,
     searchActive,
     vaultListShowDrag,
     showHeaderMore,
@@ -2172,7 +2158,6 @@ export function useVaultListScreen() {
     lettersLost,
     existingOrders,
     vaultInfoVault,
-    settingsVault,
     backupsVault,
     backupWriteJob,
     backupCloseBackup,
@@ -2187,7 +2172,6 @@ export function useVaultListScreen() {
     backupMoveJob: backupMove.job,
     handleBackupMove,
     handleBackupMoveStop: backupMove.stop,
-    followBackups: backupsFollow.follow,
     stopBackupsFollow: backupsFollow.stop,
     dataFolderExportControls,
     displayRowsRef,
@@ -2202,18 +2186,71 @@ export function useVaultListScreen() {
     stopRowWork,
     rebuildFromUnlock,
     passwordJob,
-    passwordOutcome,
-    changePassword: passwordChange.changePassword,
-    finishPasswordChange: passwordChange.finish,
-    stopPasswordChange: passwordChange.stop,
     kdfJob,
-    kdfOutcome,
-    changeKdf: kdfChange.changeKdf,
-    stopKdfChange: kdfChange.stop,
     storageJob,
-    storageOutcome,
-    changeStorage: storageChange.changeStorage,
-    stopStorageChange: storageChange.stop,
+    vaultSettings: {
+      vault: settingsVault,
+      area: modals.settingsArea,
+      groups,
+      takenNames,
+      onSaved: handleVaultSettingsSaved,
+      onRenamed: backupsFollow.follow,
+      onPersistBusyChange: handlePersistBusyChange,
+      onCommitGroupAssignment: handleCommitGroupAssignment,
+      passwordChange: {
+        job: passwordJob,
+        outcome: passwordOutcome,
+        change: passwordChange.changePassword,
+        finish: passwordChange.finish,
+        stop: passwordChange.stop,
+      },
+      kdfChange: {
+        job: kdfJob,
+        outcome: kdfOutcome,
+        change: kdfChange.changeKdf,
+        stop: kdfChange.stop,
+      },
+      storageChange: {
+        job: storageJob,
+        outcome: storageOutcome,
+        change: storageChange.changeStorage,
+        stop: storageChange.stop,
+      },
+      onNotice: show,
+      onClose: () => {
+        setSettingsVault(null);
+        setSettingsArea(null);
+      },
+    },
+    groupsModal: {
+      open: modals.groupsOpen,
+      onClose: () => modals.setGroupsOpen(false),
+      onCreate: handleCreateGroup,
+      onNotice: show,
+      onTimeout: dropLateGroupList,
+      onDirtyChange: modals.setGroupsDirty,
+      vaults: visibleVaults,
+      groups,
+      includeHidden: showHidden,
+    },
+    groupSettings: {
+      groupId: settingsGroup?.id ?? null,
+      group: settingsGroup,
+      onClose: () => setSettingsGroup(null),
+      onSave: handleSaveGroup,
+      onNotice: show,
+      onTimeout: dropLateGroupList,
+      vaults: visibleVaults,
+      groups,
+      includeHidden: showHidden,
+    },
+    groupDelete: {
+      group: deleteGroup,
+      onClose: () => setDeleteGroup(null),
+      onDelete: handleDeleteGroup,
+      onNotice: show,
+      onTimeout: dropLateGroupList,
+    },
     canDeleteDataFolder,
     resetWorkspaceVault: vaults.find((vault) => vault.id === resetWorkspaceVaultId) ?? null,
     deleteVault,
@@ -2250,20 +2287,13 @@ export function useVaultListScreen() {
     blockColumns,
     listData,
     blockCellWidth,
-    dropLateGroupList,
-    groupSave,
-    groupDelete,
     applyListedIfCurrent,
     runGroupChange,
     persistRootOrders,
     persistDataFolderOrders,
     assignVaultToGroupByDrag,
     ungroupVaultFromGroup,
-    handleCreateGroup,
-    handleCommitGroupAssignment,
     vaultsRef,
-    handleVaultSettingsSaved,
-    handlePersistBusyChange,
     handleCreateVault,
     vaultGroupService,
   };

@@ -1,8 +1,9 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { DEVICE_TAG_CHARS, defaultDeviceName, ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { useDeviceEditor, type DeviceEditorProps } from "@upriv/shared/react";
 import { ThemedInput } from "@/components/settings/settingsFields";
 import { Button, IconButton } from "@/components/ui";
+import { Text, textRow } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -71,7 +72,7 @@ export function DeviceNameInput({
           onPress={edit.cancel}
         />
         <Button
-          label={t("modal.vault_settings.save")}
+          label={t("action.save")}
           size="sm"
           disabled={edit.busy}
           onPress={() => void edit.save()}
@@ -107,17 +108,11 @@ export function DeviceHeading({
   if (edit.editing && canEdit) return <DeviceNameInput edit={edit} device={device} />;
   if (!withOthers && !canEdit) return null;
   const pencil = canEdit ? (
-    <IconButton
-      label={t("folder_list.rename")}
-      icon="pencil"
-      size={16}
-      onPress={edit.start}
-      style={styles.pencil}
-    />
+    <IconButton label={t("folder_list.rename")} icon="pencil" size={16} onPress={edit.start} />
   ) : null;
   if (!withOthers)
     return (
-      <View style={styles.line}>
+      <View style={[styles.line, canEdit ? styles.pencilLine : null]}>
         <Text
           style={[typography.caption, styles.shrink, { color: colors.onSurfaceVariant }]}
           numberOfLines={1}
@@ -132,7 +127,7 @@ export function DeviceHeading({
       <Text style={[typography.caption, styles.overline, { color: colors.onSurfaceVariant }]}>
         {t("folder_list.this_device").toLocaleUpperCase()}
       </Text>
-      <View style={styles.line}>
+      <View style={[styles.line, canEdit ? styles.pencilLine : null]}>
         <Text
           style={[typography.body, styles.strong, styles.shrink, { color: colors.onSurface }]}
           numberOfLines={1}
@@ -154,10 +149,15 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   heading: { gap: 2 },
-  line: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  line: {
+    ...textRow,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  /** The pencil has 40 pt to touch, and the line stays as tall as its text. */
+  pencilLine: { marginVertical: -10 },
   shrink: { flexShrink: 1 },
   overline: { fontWeight: "600", letterSpacing: 0.5 },
   strong: { fontWeight: "500" },
-  // 40 pt to touch, taking no height of its own: the line stays as tall as its text.
-  pencil: { marginVertical: -10 },
 });

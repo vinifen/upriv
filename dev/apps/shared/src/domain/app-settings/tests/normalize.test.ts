@@ -30,6 +30,22 @@ describe("normalizeAppSettings", () => {
     expect(normalizeAppSettings(settings).ui.theme).toBe(DEFAULT_UI_THEME);
   });
 
+  it("keeps each form of dates and hours, and takes the default for an unknown one", () => {
+    const settings = createDefaultAppSettings();
+    expect(settings.ui).toMatchObject({ date_order: "day", time_format: "24h" });
+    settings.ui.date_order = "year";
+    settings.ui.time_format = "12h";
+    expect(normalizeAppSettings(settings).ui).toMatchObject({
+      date_order: "year",
+      time_format: "12h",
+    });
+    Object.assign(settings.ui, { date_order: "week", time_format: undefined });
+    expect(normalizeAppSettings(settings).ui).toMatchObject({
+      date_order: "day",
+      time_format: "24h",
+    });
+  });
+
   it("reads the lists of every device and fills what the wire leaves out", () => {
     const id = "a".repeat(32);
     const wire = {

@@ -4,6 +4,7 @@ import { Icon, type IconName } from "@/components/icons";
 import { ModalChromeButton, ModalTitleCluster } from "@/components/ui";
 import { acquireScrollLock, releaseScrollLock } from "@/components/ui/scrollLock";
 import { cycleTabInside } from "@/components/ui/tabCycle";
+import { useWindowEscape } from "@/components/ui/windowStack";
 import { useTranslation } from "@/i18n";
 import {
   MODAL_CLOSE_MS,
@@ -20,8 +21,6 @@ interface FileManagerModalProps {
   titleIcon?: IconName;
   onMinimize: () => void;
   onDismiss: () => void;
-  /** When true, Escape and backdrop click do not minimize (unsaved dialog is active). */
-  suspendMinimize?: boolean;
   /**
    * Keep children mounted after the overlay hides so minimized vaults can keep
    * in-flight import skeletons and session state.
@@ -37,7 +36,6 @@ export function FileManagerModal({
   titleIcon = "file-manager",
   onMinimize,
   onDismiss,
-  suspendMinimize = false,
   keepMounted = false,
   children,
 }: FileManagerModalProps) {
@@ -108,17 +106,7 @@ export function FileManagerModal({
     return cycleTabInside(panelRef.current);
   }, [open, mounted]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (suspendMinimize) return;
-        onMinimize();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onMinimize, suspendMinimize]);
+  useWindowEscape(open, onMinimize);
 
   useEffect(() => {
     if (!open) return;
@@ -161,28 +149,20 @@ export function FileManagerModal({
             transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
           }}
           aria-hidden
-          onPointerDown={
-            suspendMinimize
-              ? undefined
-              : (event) => {
-                  scrimStart.current = { x: event.clientX, y: event.clientY };
-                }
-          }
-          onClick={
-            suspendMinimize
-              ? undefined
-              : (event) => {
-                  const start = scrimStart.current;
-                  scrimStart.current = null;
-                  if (!start) {
-                    onMinimize();
-                    return;
-                  }
-                  const dx = event.clientX - start.x;
-                  const dy = event.clientY - start.y;
-                  if (dx * dx + dy * dy <= 100) onMinimize();
-                }
-          }
+          onPointerDown={(event) => {
+            scrimStart.current = { x: event.clientX, y: event.clientY };
+          }}
+          onClick={(event) => {
+            const start = scrimStart.current;
+            scrimStart.current = null;
+            if (!start) {
+              onMinimize();
+              return;
+            }
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (dx * dx + dy * dy <= 100) onMinimize();
+          }}
         />
       ) : null}
       <div

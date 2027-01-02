@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   choiceNameLabel,
@@ -8,6 +8,8 @@ import {
   type DataFolderApplyRequest,
   type DataFolderNews,
   unchangedNameNotices,
+  dataFolderNoteTexts,
+  stagedDeletesNote,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -28,6 +30,7 @@ import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { Button, Modal, Toast } from "@/components/ui";
 import { ModalFooterActions } from "@/components/ui/ModalFooterActions";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { DataFolderListSection } from "./DataFolderListSection";
@@ -235,7 +238,7 @@ export function DataFolderModal({
   const requestApply = () => {
     if (busy || applyBlocked || confirmOpen) return;
     setDiscardConfirmOpen(false);
-    if (hasStagedDeletes || list.gate.confirmNotes?.length) setConfirmOpen(true);
+    if (hasStagedDeletes || list.gate.notes?.length) setConfirmOpen(true);
     else commitApply();
   };
 
@@ -333,26 +336,23 @@ export function DataFolderModal({
     (vaultActivityBlocksChange || exportControls?.canStart === false);
   const listLocked = vaultActivityBlocksChange || busy || exporting;
 
-  const deleteConfirmNotes = hasStagedDeletes
-    ? [
-        stagedDeletes.length === 1
-          ? t("modal.data_folder.apply_confirm_delete_one")
-          : t("modal.data_folder.apply_confirm_delete", { count: stagedDeletes.length }),
-      ]
-    : [];
+  const confirmNotes = [
+    ...(hasListChanges ? dataFolderNoteTexts(list.gate, t) : []),
+    ...(hasStagedDeletes ? [stagedDeletesNote(stagedDeletes.length, t)] : []),
+  ];
 
   const footer = discardConfirmOpen ? (
     <View style={styles.footerCol}>
-      <Text style={typography.bodyMuted}>{t("modal.vault_settings.discard_confirm")}</Text>
+      <Text style={typography.bodyMuted}>{t("modal.unsaved.question")}</Text>
       <ModalFooterActions layout="confirm">
         <Button
           variant="danger"
-          label={t("modal.vault_settings.discard_confirm_action")}
+          label={t("modal.unsaved.discard")}
           onPress={handleDiscardAndClose}
         />
         <Button
           variant="ghost"
-          label={t("modal.vault_settings.discard_keep_editing")}
+          label={t("modal.unsaved.keep_editing")}
           onPress={dismissFooterConfirm}
         />
       </ModalFooterActions>
@@ -363,8 +363,7 @@ export function DataFolderModal({
       blocked={applyBlocked}
       confirmOpen={confirmOpen}
       primaryAction="apply"
-      notes={hasListChanges ? list.gate.confirmNotes : []}
-      extraNotes={deleteConfirmNotes}
+      confirmNotes={confirmNotes}
       onRequestPrimary={requestApply}
       onConfirmPrimary={commitApply}
       onCancelConfirm={() => setConfirmOpen(false)}
@@ -384,7 +383,7 @@ export function DataFolderModal({
       title={t("modal.data_folder.title")}
       titleIcon="folder"
       onClose={requestClose}
-      panelClassName="max-w-lg"
+      size="list"
       footer={footer}
       overlay={<Toast toast={listToast} onDismiss={onDismissListToast} />}
     >

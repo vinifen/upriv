@@ -98,7 +98,7 @@ const SECTIONS = [
   "modal.vault_settings.section.clipboard",
   "vault.create.section.list",
   "vault.create.section.file_manager",
-  "modal.vault_settings.section.overwriting",
+  "modal.vault_settings.section.privacy",
 ];
 
 describe("the .7z field locks", () => {
@@ -356,10 +356,10 @@ describe("a problem in a section", () => {
   });
 });
 
-describe("the Overwriting section", () => {
+describe("the Privacy section", () => {
   afterEach(cleanup);
 
-  const OVERWRITING = "modal.vault_settings.section.overwriting";
+  const PRIVACY = "modal.vault_settings.section.privacy";
 
   function mode(value: "keys" | "none" | "all"): HTMLInputElement {
     return screen.getByRole("radio", {
@@ -372,9 +372,9 @@ describe("the Overwriting section", () => {
     const titles = screen.getAllByRole("button").map((button) => button.textContent ?? "");
     expect(titles).toHaveLength(SECTIONS.length);
     SECTIONS.forEach((title, at) => expect(titles[at]?.startsWith(title)).toBe(true));
-    expect(header(OVERWRITING).getAttribute("aria-expanded")).toBe("false");
+    expect(header(PRIVACY).getAttribute("aria-expanded")).toBe("false");
 
-    fireEvent.click(header(OVERWRITING));
+    fireEvent.click(header(PRIVACY));
     expect(mode("keys").checked).toBe(true);
     const sizes = screen.getByRole("switch", {
       name: "modal.vault_settings.field.hide_sizes.title",
@@ -385,7 +385,7 @@ describe("the Overwriting section", () => {
 
   it("puts the choices into the draft's security, keeping its other fields", () => {
     const draft = createEmptyCreateVaultDraft([]);
-    const onChange = showSection(OVERWRITING, draft);
+    const onChange = showSection(PRIVACY, draft);
     fireEvent.click(mode("all"));
     expect(onChange).toHaveBeenLastCalledWith({
       security: { ...draft.security, overwrite: "all" },
@@ -400,7 +400,7 @@ describe("the Overwriting section", () => {
 
   it("shows a carried setting, and the plain-text line for a plain-text vault", () => {
     const empty = createEmptyCreateVaultDraft([]);
-    showSection(OVERWRITING, {
+    showSection(PRIVACY, {
       ...empty,
       storage: { mode: "plain_text", plain_files: "chosen" },
       security: { ...empty.security, overwrite: "none", hide_sizes: false },

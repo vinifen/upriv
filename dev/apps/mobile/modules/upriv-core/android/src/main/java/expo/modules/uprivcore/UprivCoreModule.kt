@@ -76,6 +76,10 @@ class UprivCoreModule : Module() {
   /** What `setFocusBlocked` was last asked for each view. Main thread only. */
   private val focusBlocked = mutableMapOf<Int, Boolean>()
 
+  private val textMetricsWatch = TextMetricsWatch { metrics ->
+    sendEvent(TEXT_METRICS_CHANGE, mapOf("metrics" to metrics))
+  }
+
   override fun definition() = ModuleDefinition {
     Name("UprivCore")
 
@@ -89,6 +93,17 @@ class UprivCoreModule : Module() {
       filesScreen = registerForActivityResult(PickFiles())
       saveScreen = registerForActivityResult(SaveFile())
     }
+
+    Events(TEXT_METRICS_CHANGE)
+
+    OnStartObserving(TEXT_METRICS_CHANGE) { textMetricsWatch.start(requireContext()) }
+
+    OnStopObserving(TEXT_METRICS_CHANGE) { textMetricsWatch.stop() }
+
+    OnDestroy { textMetricsWatch.stop() }
+
+    /** What decides the room a text takes on this phone now, as one string to compare. */
+    Function("textMetrics") { textMetrics(requireContext().resources.configuration) }
 
     Function("appVersion") {
       ensureRuntimeConfigured()
@@ -248,8 +263,19 @@ class UprivCoreModule : Module() {
     }
 
     /**
-     * Drop a tree's mount. Its grant stays until it is released. `false` while
-     * a removal of a stopped export's file still writes there: the mount stays.
+     * Let Rust read one file the person picked, and return its root: the root
+     * is the file. Binds only, and lasts until `unmountTree`.
+     */
+    Function("mountDocument") { uri: String ->
+      ensureRuntimeConfigured()
+      val context = requireContext().applicationContext
+      mountSafTreeFs(uri, PickedDocument(context, Uri.parse(uri)))
+    }
+
+    /**
+     * Drop a tree's or a file's mount. A tree's grant stays until it is
+     * released. `false` while a removal of a stopped export's file still
+     * writes there: the mount stays.
      */
     Function("unmountTree") { uri: String ->
       if (safCleanupPending(uri.trim())) {
@@ -630,8 +656,9 @@ internal object CoreLanes {
     "backup_export" -> pack
     "data_folder_export" -> dataFolder
     "folder_status", "data_folder_search", "data_folder_returned", "vault_unlocked_destination",
-    "vault_unlocked_folder_attach", "vault_sessions_ended", "backup_list",
-    "backup_preview", "backup_destinations", "backup_save", "backup_rename", "backup_folder_forget",
+    "vault_unlocked_folder_attach", "vault_sessions_ended", "backup_folders",
+    "backup_folder_in_use", "backup_folder_list", "backup_folder_forget",
+    "backup_preview", "backup_pin", "backup_rename",
     "vault_disk_usage", "data_folder_size", "quarantined_file_list", "import_room",
     "clipboard_check_expired", "data_folder_delete_probe", "data_folder_backup_trees" -> folder
     "vault_fs_read_range", "vault_fs_read", "vault_fs_list", "vault_fs_stat",

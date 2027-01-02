@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Animated, Linking, StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import type { InfoField } from "@upriv/shared";
 import { RevealPathButton } from "@/components/RevealPathButton";
-import { usePulseOpacity } from "@/hooks/usePulseOpacity";
+import { Skeleton, SkeletonBar } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
-import { colorAlpha, spacing } from "@/theme/tokens";
+import { spacing } from "@/theme/tokens";
 import { ThirdPartyNoticesModal } from "./ThirdPartyNoticesModal";
 
 interface InfoFieldListProps {
@@ -27,7 +28,6 @@ function valuePress(field: InfoField, openNotices: () => void): (() => void) | u
 export function InfoFieldList({ fields }: InfoFieldListProps) {
   const { colors, typography } = useTheme();
   const { t } = useTranslation();
-  const pulse = usePulseOpacity();
   const [noticesOpen, setNoticesOpen] = useState(false);
   const opensNotices = fields.some((field) => field.opens === "third_party_notices");
   const openNotices = () => setNoticesOpen(true);
@@ -42,18 +42,9 @@ export function InfoFieldList({ fields }: InfoFieldListProps) {
               {field.label}
             </Text>
             {field.loading ? (
-              <Animated.View
-                accessible
-                accessibilityRole="progressbar"
-                accessibilityLabel={t("modal.info.loading")}
-                style={[
-                  styles.skeleton,
-                  {
-                    backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.22),
-                    opacity: pulse,
-                  },
-                ]}
-              />
+              <Skeleton label={t("modal.info.loading")} style={styles.skeleton}>
+                <SkeletonBar width="40%" />
+              </Skeleton>
             ) : (
               <View style={styles.valueRow}>
                 <Text
@@ -106,9 +97,7 @@ const styles = StyleSheet.create({
     textDecorationLine: "underline",
   },
   skeleton: {
-    width: "40%",
-    height: 12,
-    marginTop: 4,
-    borderRadius: 4,
+    height: 16,
+    justifyContent: "center",
   },
 });

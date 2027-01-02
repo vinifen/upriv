@@ -146,7 +146,7 @@ impl PlainSession {
     ) -> Self {
         Self {
             bridge: crate::host_fs::is_bridge_path(&folder),
-            previews: ExplorerPreviews::of(&folder),
+            previews: ExplorerPreviews::default(),
             folder,
             anchor: None,
             token,
@@ -1579,7 +1579,7 @@ mod tests {
             let closed = close_vault(&open.root, "notes").unwrap().plain.unwrap();
             assert_eq!(closed.backup_pinned, saves.len() == 2);
             let backups = crate::list_backups(&open.root, "notes").unwrap();
-            let kept: Vec<bool> = backups.iter().map(|backup| backup.saved).collect();
+            let kept: Vec<bool> = backups.iter().map(|backup| backup.pinned).collect();
             assert_eq!(kept, saves);
         }
     }

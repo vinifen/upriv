@@ -1,8 +1,9 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
+import { Pressable, StyleSheet, type TextInput, View } from "react-native";
 import { AppTextInput } from "@/components/ui/AppTextInput";
 import { pointInHitRect } from "@upriv/shared";
 import { Icon, type IconName } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii } from "@/theme/tokens";

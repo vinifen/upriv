@@ -55,7 +55,7 @@ const mocks = vi.hoisted(() => {
   };
   const lifecycleService = { hurryClose: vi.fn(async () => true) };
   const securityService = { changeKdf: vi.fn(), changeStorage: vi.fn() };
-  const backupService = { saveNow: vi.fn() };
+  const backupService = { backUpNow: vi.fn() };
   /** What the list passed the lifecycle hook last, so a test can answer as a close. */
   const lifecycleOptions: {
     current: {
@@ -123,7 +123,7 @@ const mocks = vi.hoisted(() => {
     translation: {
       t: (key: string, params?: Record<string, string>) =>
         params ? `${key} ${Object.values(params).join(" ")}` : key,
-      locale: "en",
+      dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
     },
     publishRunningWork: vi.fn(),
     /** The Gate's ask for the list of the data folder that opens. */
@@ -200,7 +200,7 @@ const NOTES: VaultListItem = {
 };
 
 const CHOICE: ImportIntoChoice = {
-  source: { path: "/home/a/Photos", name: "Photos", kind: "folder" },
+  items: [{ path: "/home/a/Photos", name: "Photos", kind: "folder" }],
   backup: true,
 };
 
@@ -707,7 +707,7 @@ describe("useVaultListScreen: an import into a vault", () => {
     expect(hook.result.current.importInto.asideForQuestion).toBe(false);
     expect(mocks.vaultService.importInto).toHaveBeenLastCalledWith(
       "notes",
-      { password: "secret", source: "/home/a/Photos", leaveOut: true, backup: true },
+      { password: "secret", items: CHOICE.items, leaveOut: true, backup: true },
       expect.any(String),
       expect.anything(),
     );
@@ -775,7 +775,7 @@ describe("useVaultListScreen: a change of a closed vault not locked normally", (
     mocks.vaultService.listVaults.mockResolvedValue(listOf([NOTES]));
     act(() => {
       const kdf = { memoryMib: 128, passes: 4 };
-      expect(hook.result.current.settings.onChangeKdf("notes", "secret", kdf)).toBe(true);
+      expect(hook.result.current.settings.kdfChange.change("notes", "secret", kdf)).toBe(true);
     });
     await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
   });
@@ -786,7 +786,9 @@ describe("useVaultListScreen: a change of a closed vault not locked normally", (
     mocks.securityService.changeStorage.mockResolvedValueOnce({ storage });
     mocks.vaultService.listVaults.mockResolvedValue(listOf([NOTES]));
     act(() => {
-      expect(hook.result.current.settings.onChangeStorage("notes", "secret", storage)).toBe(true);
+      expect(hook.result.current.settings.storageChange.change("notes", "secret", storage)).toBe(
+        true,
+      );
     });
     await waitFor(() => expect(row(hook)?.uncleanClose).toBeFalsy());
   });
@@ -832,16 +834,16 @@ describe("useVaultListScreen: groups that do not load", () => {
 it("shows a waiting manual backup in Backups and on the row, with Cancel in both", async () => {
   const work = { ...NOTES, id: "work", displayName: "Work" };
   const first = deferred<never>();
-  mocks.backupService.saveNow.mockReset().mockReturnValueOnce(first.promise);
+  mocks.backupService.backUpNow.mockReset().mockReturnValueOnce(first.promise);
   const { result } = await renderScreen([NOTES, work]);
   act(() => result.current.list.onOpenBackups("notes"));
-  act(() => result.current.backups.onSaveNow());
+  act(() => result.current.backups.onBackUpNow());
   act(() => result.current.list.onOpenBackups("work"));
   for (const fromRow of [false, true]) {
-    expect(result.current.backups.canSaveNow).toBe(true);
-    act(() => result.current.backups.onSaveNow());
-    expect(result.current.backups.saveJob).toMatchObject({ vaultId: "work", queued: true });
-    expect(result.current.backups.canSaveNow).toBe(false);
+    expect(result.current.backups.canBackUpNow).toBe(true);
+    act(() => result.current.backups.onBackUpNow());
+    expect(result.current.backups.backupJob).toMatchObject({ vaultId: "work", queued: true });
+    expect(result.current.backups.canBackUpNow).toBe(false);
     const pipeline = result.current.list.pipelineListStatus;
     expect(vaultRowPresentation(work, pipeline)).toMatchObject({
       labelKey: "vault.status.queued",
@@ -850,13 +852,13 @@ it("shows a waiting manual backup in Backups and on the row, with Cancel in both
     });
     expect(vaultRowPresentation(NOTES, pipeline).role).toBe("stop");
     act(() =>
-      fromRow ? result.current.list.onStopWork(work) : result.current.backups.onStopSave(),
+      fromRow ? result.current.list.onStopWork(work) : result.current.backups.onStopBackup(),
     );
-    expect(result.current.backups.saveJob).toBeNull();
-    expect(result.current.backups.canSaveNow).toBe(true);
+    expect(result.current.backups.backupJob).toBeNull();
+    expect(result.current.backups.canBackUpNow).toBe(true);
   }
   expect(mocks.jobs.stop).not.toHaveBeenCalled();
-  expect(mocks.backupService.saveNow).toHaveBeenCalledTimes(1);
+  expect(mocks.backupService.backUpNow).toHaveBeenCalledTimes(1);
   await act(async () => first.reject(new Error("failed")));
 });
 
@@ -875,7 +877,7 @@ describe("useVaultListScreen: backups outside the data folder", () => {
   });
 
   it("follows Back up now's answer on the row", async () => {
-    mocks.backupService.saveNow.mockResolvedValueOnce({
+    mocks.backupService.backUpNow.mockResolvedValueOnce({
       backup: backupEntry("20260101000000"),
       switched: null,
       outsideBackups: true,
@@ -884,8 +886,8 @@ describe("useVaultListScreen: backups outside the data folder", () => {
     // The read after the backup stays under way, so only the answer shows.
     mocks.vaultService.listVaults.mockReturnValue(new Promise(() => undefined));
     act(() => hook.result.current.list.onOpenBackups("notes"));
-    act(() => hook.result.current.backups.onSaveNow());
+    act(() => hook.result.current.backups.onBackUpNow());
     await waitFor(() => expect(notes(hook)?.outsideBackups).toBe(true));
-    expect(mocks.backupService.saveNow).toHaveBeenCalledWith("notes", expect.any(String));
+    expect(mocks.backupService.backUpNow).toHaveBeenCalledWith("notes", expect.any(String));
   });
 });

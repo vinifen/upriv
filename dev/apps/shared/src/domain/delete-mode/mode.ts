@@ -29,7 +29,7 @@ export function parseDeleteMode(raw: unknown): DeleteMode {
 /**
  * Each mode's title, what it does to a vault that is deleted (`description`,
  * Delete vault's window), what it does to what a vault lets go of (`setting`,
- * the Overwriting section of vault settings), and the step a delete in that
+ * the Overwriting setting of a vault), and the step a delete in that
  * mode shows before core names one (`job_status` `step`).
  */
 export const DELETE_MODE_I18N = {

@@ -16,7 +16,7 @@ import {
 
 /**
  * The sections of General in vault settings, Backup before Auto-close and Clipboard
- * as the create window lists them, and Overwriting last. Lock is always close.
+ * as the create window lists them, and Privacy last. Lock is always close.
  * The storage value has its own screen (Storage), which takes the password.
  */
 export const VAULT_SETTINGS_SECTIONS = [
@@ -25,7 +25,7 @@ export const VAULT_SETTINGS_SECTIONS = [
   "backup",
   "auto_close",
   "clipboard",
-  "overwriting",
+  "privacy",
 ] as const;
 
 export const CLIPBOARD_CLEAR_MINUTES_MIN = 1;

@@ -189,8 +189,10 @@ internal abstract class SafTreeFs(
     val outcome = outcomeOf(result)
     if (outcome == Outcome.ANSWERED) return result
     // A removed drive answers every lookup as a miss. Rust must not read that
-    // as a deleted file, so a miss on an unreachable tree is `unavailable`.
+    // as a deleted file, so a miss on an unreachable tree is `unavailable`,
+    // and nothing found before counts until it answers again.
     if (!isReachable(context, tree)) {
+      forgetAll()
       return err("unavailable", "$what is not reachable")
     }
     if (outcome == Outcome.MISSING) return result
@@ -844,28 +846,27 @@ internal abstract class SafTreeFs(
     return current
   }
 
+  /** The bound folder, asked for until it answers as a folder; `null` while it does not. */
   private fun rootNode(context: Context, tree: String): Node? {
     root?.let { return it }
     val parsed = Uri.parse(tree)
-    // A folder inside its tree is that folder's document, which is gone once
-    // the folder is: its stat answers missing. A tree's own folder is the
-    // volume, which [isReachable] asks about.
-    if (DocumentsContract.isDocumentUri(context, parsed)) {
-      val node = queryNode(context, parsed)?.takeIf { it.dir } ?: return null
-      root = node
-      return node
+    // A folder inside its tree is that folder's document, else the tree's own.
+    val uri = if (DocumentsContract.isDocumentUri(context, parsed)) {
+      parsed
+    } else {
+      val treeId = try {
+        DocumentsContract.getTreeDocumentId(parsed)
+      } catch (_: Throwable) {
+        return null
+      }
+      DocumentsContract.buildDocumentUriUsingTree(parsed, treeId)
     }
-    val treeId = try {
-      DocumentsContract.getTreeDocumentId(parsed)
-    } catch (_: Throwable) {
-      return null
+    if (!documentsHoldsUpriv || !SafDataFolder.isSharedDocumentsTree(tree)) {
+      return queryNode(context, uri)?.takeIf { it.dir }?.also { root = it }
     }
-    val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, treeId)
-    val base = Node(uri, true)
-    if (!documentsHoldsUpriv) return base
-    if (!SafDataFolder.isSharedDocumentsTree(tree)) return base
     // The remember key is not a vault path. A file named Upriv inside the
     // data folder must not reuse this cache entry.
+    val base = Node(uri, true)
     val existing = findChild(context, tree, base, "Upriv", "\u0000Upriv")
     if (existing != null) return if (existing.dir) existing else null
     val created = createDocument(context, base.uri, MIME_DIR, "Upriv") ?: return null

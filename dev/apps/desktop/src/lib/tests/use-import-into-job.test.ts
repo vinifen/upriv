@@ -16,11 +16,15 @@ import {
 } from "@upriv/shared";
 import { useImportIntoJob, type ImportIntoJobEvents } from "@upriv/shared/react";
 
-const TARGET = { vaultId: "notes", vaultName: "Notes", sourceName: "Photos" };
+const VAULT = { vaultId: "notes", vaultName: "Notes" };
 const CHOICE: ImportIntoChoice = {
-  source: { path: "/home/a/Photos", name: "Photos", kind: "folder" },
+  items: [
+    { path: "/home/a/Photos", name: "Photos", kind: "folder" },
+    { path: "/home/a/trip.pdf", name: "trip.pdf", kind: "file" },
+  ],
   backup: true,
 };
+const TARGET = { ...VAULT, items: CHOICE.items };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -69,52 +73,29 @@ describe("useImportIntoJob", () => {
   it("runs one import at a time, with the window's choice, and ends with its answer", async () => {
     const { hook, runs, events } = setup();
     act(() => {
-      expect(hook.result.current.importInto(TARGET, CHOICE, "secret")).toBe(true);
+      expect(hook.result.current.importInto(VAULT, CHOICE, "secret")).toBe(true);
     });
     expect(hook.result.current.job).toMatchObject(TARGET);
     expect(runs[0].input).toEqual({
       password: "secret",
-      source: "/home/a/Photos",
+      items: CHOICE.items,
       leaveOut: false,
       backup: true,
     });
     act(() => {
-      expect(hook.result.current.importInto(TARGET, CHOICE, "secret")).toBe(false);
+      expect(hook.result.current.importInto(VAULT, CHOICE, "secret")).toBe(false);
     });
 
-    const result = parseImportedInto({ name: "Photos", imported: 2 });
+    const result = parseImportedInto({ names: ["Photos"], imported: 2 });
     await act(async () => runs[0].answer.resolve(result));
     expect(events.onImported).toHaveBeenCalledWith(result, TARGET);
     expect(hook.result.current.job).toBeNull();
   });
 
-  it("sends the name of a source whose path does not end in it", () => {
-    const { hook, runs } = setup();
-    const picked: ImportIntoChoice = {
-      source: {
-        path: "/upriv-saf-tree/3f2a",
-        name: "Camera",
-        kind: "folder",
-        namedByPicker: true,
-      },
-      backup: false,
-    };
-    act(() => {
-      hook.result.current.importInto(TARGET, picked, "secret");
-    });
-    expect(runs[0].input).toEqual({
-      password: "secret",
-      source: "/upriv-saf-tree/3f2a",
-      name: "Camera",
-      leaveOut: false,
-      backup: false,
-    });
-  });
-
   it("shows how far its close's backup got, and ends that zip on Stop", async () => {
     const { hook, runs, hurryClose } = setup();
     act(() => {
-      hook.result.current.importInto(TARGET, CHOICE, "secret");
+      hook.result.current.importInto(VAULT, CHOICE, "secret");
     });
     const progress = { bytesDone: 1, bytesTotal: 4, stoppable: true };
     act(() => runs[0].events.onBackup(progress));
@@ -123,14 +104,14 @@ describe("useImportIntoJob", () => {
     expect(hook.result.current.closeBackup?.stoppingSince).not.toBeNull();
     await waitFor(() => expect(hurryClose).toHaveBeenCalledWith("notes", true));
 
-    await act(async () => runs[0].answer.resolve(parseImportedInto({ name: "Photos" })));
+    await act(async () => runs[0].answer.resolve(parseImportedInto({ names: ["Photos"] })));
     expect(hook.result.current.closeBackup).toBeNull();
   });
 
   it("hands over a refusal for blocked items, with a run without them on the same password", async () => {
     const { hook, runs, events } = setup();
     act(() => {
-      hook.result.current.importInto(TARGET, CHOICE, "secret");
+      hook.result.current.importInto(VAULT, CHOICE, "secret");
     });
     const blocked = new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
       count: 1,
@@ -145,16 +126,16 @@ describe("useImportIntoJob", () => {
     });
     expect(runs[1].input).toEqual({
       password: "secret",
-      source: "/home/a/Photos",
+      items: CHOICE.items,
       leaveOut: true,
       backup: true,
     });
   });
 
-  it("offers no run without them when the chosen item itself is blocked", async () => {
+  it("offers no run without them when every chosen item is blocked", async () => {
     const { hook, runs, events } = setup();
     act(() => {
-      hook.result.current.importInto(TARGET, CHOICE, "secret");
+      hook.result.current.importInto(VAULT, CHOICE, "secret");
     });
     const whole = new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
       count: 1,
@@ -169,7 +150,7 @@ describe("useImportIntoJob", () => {
   it("hands over a failure, and gives a stop before the unlock its own end", async () => {
     const { hook, runs, events } = setup();
     act(() => {
-      hook.result.current.importInto(TARGET, CHOICE, "wrong");
+      hook.result.current.importInto(VAULT, CHOICE, "wrong");
     });
     const wrong = new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong");
     await act(async () => runs[0].answer.reject(wrong));
@@ -177,7 +158,7 @@ describe("useImportIntoJob", () => {
     expect(hook.result.current.failure).toEqual({ target: TARGET, error: wrong });
 
     act(() => {
-      hook.result.current.importInto(TARGET, CHOICE, "secret");
+      hook.result.current.importInto(VAULT, CHOICE, "secret");
     });
     expect(hook.result.current.failure).toBeNull();
     await act(async () => runs[1].answer.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped")));

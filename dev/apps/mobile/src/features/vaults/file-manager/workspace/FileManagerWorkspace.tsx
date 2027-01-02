@@ -22,7 +22,12 @@ import { FileEditorPane } from "../editor/FileEditorPane";
 import type { FileEditorSearchHandle } from "../editor/FileEditorSearch";
 import { FileManagerTabBar } from "../editor/FileManagerTabBar";
 import { hasUnsavedEditableTabs, useVaultFileManager } from "../hooks/useVaultFileManager";
-import { ExplorerToggle, FileTreePanel, FileWorkBars } from "../tree/FileTreePanel";
+import {
+  ExplorerToggle,
+  FileTreePanel,
+  FileWorkBars,
+  type RenameFieldHandle,
+} from "../tree/FileTreePanel";
 import { PaneResizeHandle } from "./PaneResizeHandle";
 import { useExplorerTyping } from "./useExplorerTyping";
 
@@ -65,6 +70,7 @@ function OpenFileManagerWorkspace({
   const { dispatchWorkspace } = useFileManager();
   const treeSlotRef = useRef<View>(null);
   const searchRef = useRef<FileEditorSearchHandle>(null);
+  const renameFieldRef = useRef<RenameFieldHandle>(null);
   const [containerSize, setContainerSize] = useState(0);
 
   const dispatch = useCallback(
@@ -151,9 +157,12 @@ function OpenFileManagerWorkspace({
           { backgroundColor: colors.surfaceContainerHigh },
           active ? null : styles.inactive,
         ]}
-        onTouchStart={(event) =>
-          searchRef.current?.blurIfOutside(event.nativeEvent.pageX, event.nativeEvent.pageY)
-        }
+        // Android keeps the focus of a field whose keyboard was put away, so
+        // only a touch outside it tells that the person left it.
+        onTouchStart={(event) => {
+          searchRef.current?.blurIfOutside(event.nativeEvent.pageX, event.nativeEvent.pageY);
+          renameFieldRef.current?.finish();
+        }}
         onLayout={(event) => {
           const { width, height } = event.nativeEvent.layout;
           const size = axis === "y" ? height : width;
@@ -168,7 +177,7 @@ function OpenFileManagerWorkspace({
               style={[styles.treeSlot, treeSlotStyle]}
               {...explorerTyping.explorer}
             >
-              <FileTreePanel fm={fm} />
+              <FileTreePanel fm={fm} active={active} renameFieldRef={renameFieldRef} />
             </View>
             <PaneResizeHandle
               axis={axis}

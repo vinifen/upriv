@@ -54,7 +54,7 @@ export function UnlockedFolderDriverModal({
       contextTitle={vaultName ?? undefined}
       onClose={onDismiss}
       dismissible={!installing}
-      panelClassName="max-w-md"
+      size="question"
       rootClassName="z-[140]"
       footer={
         <div className="flex flex-wrap justify-end gap-2">

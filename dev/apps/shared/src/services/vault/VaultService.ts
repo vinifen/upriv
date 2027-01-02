@@ -10,6 +10,7 @@ import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
 import type { VaultDeleteOutcome, VaultDeleteRequest, VaultRow } from "../../domain/vault";
 import type { CreateEnding } from "../../domain/vault-create/importBlocked";
 import type { VaultImportPackage } from "../../domain/vault-create/importKind";
+import type { ChosenItem, ChosenKind } from "../../domain/chosen-items";
 import type { VaultWelcomeFiles } from "../../domain/vault-create/welcomeReadme";
 import type { VaultDiskUsage } from "../../domain/vault-info";
 import type { ClosePhaseEvents } from "../../domain/vault-lifecycle/closePhase";
@@ -97,10 +98,10 @@ export interface VaultService {
   createVault(input: CreateVaultInput, job: string): Promise<CreatedVault>;
 
   /**
-   * Import `input.source` into the closed vault `vaultId` as the job `job`
-   * (`vault_import_into`). The walk runs before any unlock: items that cannot
-   * be imported reject with `import_blocked` unless `input.leaveOut`, and a
-   * drive without room for the rest with `import_space_short`. The chosen
+   * Import `input.items` into the closed vault `vaultId` as the job `job`
+   * (`vault_import_into`). The walk runs before any unlock: what cannot be
+   * imported rejects with `import_blocked` unless `input.leaveOut`, and a
+   * drive without room for the rest with `import_space_short`. Each chosen
    * item lands in the vault's top folder under its own name or the next free
    * one, and the vault is sealed and closed, with a backup when `input.backup`
    * asks; `events.onBackup` reports how far that zip got. A stop keeps what
@@ -115,6 +116,14 @@ export interface VaultService {
     job: string,
     events: ClosePhaseEvents,
   ): Promise<ImportedInto>;
+
+  /**
+   * Ask for files, several at once, or for a folder on the system's screen,
+   * titled `title` where it shows one. Empty when the person goes back. On a
+   * phone each folder's grant is the caller's to hold
+   * ({@link PickedFolderGrants}).
+   */
+  pickImportItems(kind: ChosenKind, title: string): Promise<ChosenItem[]>;
 
   /** Load `vaults/<id>/vault_settings.toml` equivalent. */
   getSettings(vaultId: string): Promise<VaultSettings | undefined>;

@@ -1,4 +1,4 @@
-import { useFileNoticeToasts, useToast } from "@upriv/shared/react";
+import { useFileNoticeToasts } from "@upriv/shared/react";
 import { Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useServices } from "@/platform/services";
@@ -10,8 +10,7 @@ import { useServices } from "@/platform/services";
 export function FileNoticeToasts() {
   const { fileNotices } = useServices();
   const { t } = useTranslation();
-  const { toast, show, dismiss } = useToast();
-  useFileNoticeToasts(fileNotices, show, t);
+  const { toast, dismiss } = useFileNoticeToasts(fileNotices, t);
   // Above the Gate's windows, as the Gate's own toast is.
   return <Toast toast={toast} onDismiss={dismiss} className="z-[230]" />;
 }

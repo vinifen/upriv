@@ -1,10 +1,5 @@
-import { formatIsoDate } from "../format/datetime";
 import { textForFileName, vaultIdIsValid } from "../vault/vaultId";
 import type { BackupNameRoom, VaultBackupEntry } from "./types";
-
-export function formatBackupDate(iso: string, locale: string): string {
-  return formatIsoDate(iso, locale);
-}
 
 /** Longest name of a backup, in characters (core `BACKUP_NAME_MAX_CHARS`). */
 export const BACKUP_NAME_MAX_CHARS = 80;
@@ -128,9 +123,9 @@ export function backupExportFilename(
 }
 
 /**
- * The row that shows an export of `keys`: one backup grows its own row.
- * `null` for several, which show above the list, under the toolbar.
+ * The row that shows a panel or a job about `keys`: one backup grows its own
+ * row. `null` for several, which show under the list.
  */
-export function backupExportRowKey(keys: readonly string[]): string | null {
+export function backupPanelRow(keys: readonly string[]): string | null {
   return keys.length === 1 ? keys[0] : null;
 }

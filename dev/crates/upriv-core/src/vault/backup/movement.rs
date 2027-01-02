@@ -9,48 +9,19 @@
 //! meanwhile.
 use super::super::release::overwrite_mode;
 use super::*;
-use crate::folder_list::ChoiceName;
 use crate::host_fs as fs;
 use crate::runtime_state::PartialIdentity;
 use std::io::{Read, Write};
 
-/// A folder of this device's lists that can take a vault's backups.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BackupDestination {
-    /// The folder that holds the vault's zips there, which [`move_backups`]
-    /// takes.
-    #[serde(serialize_with = "crate::host_fs::serialize_path")]
-    pub path: PathBuf,
-    /// The choice, as its list names it.
-    pub choice: ChoiceName,
-    /// The folder the person added to the list. `None` for the default folder.
-    pub folder: Option<String>,
-}
-
-/// The folders this device's lists offer for `id`'s backups, in the order a
-/// backup tries them, each once.
-pub fn backup_destinations(root: &DataFolder, id: &str) -> Result<Vec<BackupDestination>> {
-    let vault = root.vault_dir(id)?;
-    let mut seen = HashSet::new();
-    Ok(reachable_targets(root, id, &vault)
-        .into_iter()
-        .filter(|(target, _)| seen.insert(target.dir.clone()))
-        .map(|(target, _)| BackupDestination {
-            choice: target.place.choice_name(),
-            folder: (!target.is_default()).then(|| crate::host_fs::path_text(&target.base)),
-            path: target.dir,
-        })
-        .collect())
-}
-
+/// `backup_move`: move the backups `keys` into the folder `destination` names,
+/// one of this device's lists ([`super::BackupFolders::order`]).
 pub fn move_backups(
     root: &DataFolder,
     id: &str,
     keys: &[String],
-    destination: &Path,
+    destination: &str,
     job_id: &str,
 ) -> Result<()> {
-    let destination = &fs::exact_path(destination);
     Job::run(job_id, JobKind::BackupMove, Some(id), |job| {
         let mut unique = HashSet::new();
         let mut sources = Vec::new();
@@ -114,7 +85,7 @@ pub(super) struct Copy<'a> {
     source_id: PartialIdentity,
     /// The vault's folder in the destination, and the folder of the list
     /// that holds it.
-    destination: &'a Path,
+    destination: PathBuf,
     base: PathBuf,
     partial: PathBuf,
     dest: PathBuf,
@@ -135,12 +106,13 @@ pub(super) fn begin_move<'a>(
     vault: &Path,
     key: &'a str,
     src: &Path,
-    destination: &'a Path,
+    destination: &str,
 ) -> Result<Option<Copy<'a>>> {
-    let (target, _) = reachable_targets(root, id, vault)
-        .into_iter()
-        .find(|(target, _)| target.dir == destination)
+    let saved = load_vault_persistence(vault)?;
+    let (target, _) = KnownFolders::of(root, id, vault, saved.as_ref())
+        .reach_listed(destination, None)
         .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
+    let destination = target.dir.as_path();
     let parsed = parse_backup_key(key)?;
     let source_dir = backups_of(src).expect("a located backup is in a backup folder");
     check_backup_dirs(source_dir)?;
@@ -175,7 +147,7 @@ pub(super) fn begin_move<'a>(
     if let (Some(file), Some(row)) = (&folder_file, target.place.listed()) {
         keep_folder_file(root, vault, ListKind::BackupFolder, row, file);
     }
-    let out = make_zips_dir(destination, parsed.saved)?;
+    let out = make_zips_dir(destination, parsed.pinned)?;
     check_backup_dirs(destination)?;
     let written_at =
         backup_written_at(src)?.ok_or_else(|| UprivError::VaultPathNotFound(key.to_owned()))?;
@@ -202,7 +174,7 @@ pub(super) fn begin_move<'a>(
         source_dir: source_dir.to_owned(),
         src: src.to_owned(),
         source_id,
-        destination,
+        destination: destination.to_owned(),
         base,
         dest: out.join(&name),
         proof,
@@ -298,6 +270,37 @@ fn rename_there(
         return Err(error);
     }
     flushed.map(|()| true)
+}
+
+/// [`move_backups`] into the folder at `destination`, by the key the lists
+/// give it.
+#[cfg(test)]
+pub(in crate::vault) fn move_into(
+    root: &DataFolder,
+    id: &str,
+    keys: &[String],
+    destination: &Path,
+    job_id: &str,
+) -> Result<()> {
+    move_backups(
+        root,
+        id,
+        keys,
+        &folder_key_at(root, id, destination),
+        job_id,
+    )
+}
+
+/// The key of the folder of this device's lists at `dir`.
+#[cfg(test)]
+pub(super) fn folder_key_at(root: &DataFolder, id: &str, dir: &Path) -> String {
+    let BackupFolders { folders, order } = backup_folders(root, id).unwrap();
+    let mut listed = folders
+        .into_iter()
+        .filter(|folder| order.contains(&folder.folder));
+    listed
+        .find(|folder| folder.path == dir)
+        .map_or_else(|| crate::host_fs::path_text(dir), |folder| folder.folder)
 }
 
 #[cfg(test)]
@@ -405,7 +408,7 @@ impl Copy<'_> {
                 written_at: Some(self.written_at.clone()),
                 name: self.key.file.to_owned(),
                 folder: self.key.folder.to_owned(),
-                saved: self.key.saved,
+                pinned: self.key.pinned,
                 overwrite: mode,
             },
             new: true,
@@ -422,7 +425,7 @@ impl Copy<'_> {
         if !self.proof.matches(copy) || !self.source_id.matches(&self.src) {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
         }
-        check_backup_dirs(self.destination)?;
+        check_backup_dirs(&self.destination)?;
         check_backup_dirs(&self.source_dir)
     }
 
@@ -431,7 +434,7 @@ impl Copy<'_> {
         self.files = None;
         self.reading = None;
         if self.proof.matches(&self.partial) {
-            let work = partial_work(self.key.saved);
+            let work = partial_work(self.key.pinned);
             clear_backup_partial(vault, &self.partial, work, &self.proof, true);
         }
     }

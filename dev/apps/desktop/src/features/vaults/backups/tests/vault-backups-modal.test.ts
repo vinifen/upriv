@@ -1,14 +1,14 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  BackupDestination,
+  BackupFolder,
+  BackupFolderListing,
+  BackupFolderReader,
   DeleteMode,
   VaultBackupDeleting,
   VaultBackupEntry,
-  VaultBackupListing,
-  VaultBackupSection,
   VaultListItem,
 } from "@upriv/shared";
 import type {
@@ -20,42 +20,41 @@ import type {
   VaultBackupJob,
 } from "@upriv/shared/react";
 import { useExportFolder } from "@/hooks/useExportFolder";
-import { backupEntry, dataFolderListing } from "@/lib/tests/backupStubs";
+import {
+  backupEntry,
+  backupFolderCalls,
+  defaultFolder,
+  heldFolder,
+  type HeldFolder,
+} from "@/lib/tests/backupStubs";
 import { pressMoreOptions } from "@/lib/tests/pressMoreOptions";
 import { pressStop } from "@/lib/tests/pressStop";
 import { VaultBackupsModal } from "../VaultBackupsModal";
 
 const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<string | null>>();
 
-const PIN = backupEntry("20260102000000", { saved: true, sizeBytes: 2048 });
+const PIN = backupEntry("20260102000000", { pinned: true, sizeBytes: 2048 });
 const PLAIN = backupEntry("20260101000000", { sizeBytes: 1024 });
 const PIN_KEY = PIN.key;
 const PLAIN_KEY = PLAIN.key;
-const BOTH = dataFolderListing([PIN, PLAIN]);
 
-/** A section of another folder, holding `entries`. */
-function folderSection(
-  kind: VaultBackupSection["kind"],
+/** The folder `f2` of this device's lists, on a drive, holding `entries`. */
+function driveFolder(
   entries: VaultBackupEntry[],
-  patch: Partial<VaultBackupSection> = {},
-): VaultBackupSection {
-  return {
-    folder: "f2",
-    kind,
-    path: "/mnt/drive/upriv-backups/notes",
-    device: { id: "b".repeat(32), system: "linux" },
-    status: "ok",
+  listing: Partial<BackupFolderListing> = {},
+  folder: Partial<BackupFolder> = {},
+): HeldFolder {
+  return heldFolder(
+    {
+      folder: "f2",
+      path: "/mnt/drive/upriv-backups/notes",
+      name: "Travel drive",
+      device: { id: "b".repeat(32), system: "linux" },
+      ...folder,
+    },
     entries,
-    deleting: [],
-    tooNewCount: 0,
-    unreadableCount: 0,
-    ...patch,
-  };
-}
-
-/** The data folder's section, holding `entries`. */
-function dataSection(entries: VaultBackupEntry[]): VaultBackupSection {
-  return dataFolderListing(entries).sections[0];
+    listing,
+  );
 }
 
 /** A backup in the folder `f2` on a drive. */
@@ -65,26 +64,10 @@ const ON_DRIVE = backupEntry("20260103000000", {
   path: "/mnt/drive/upriv-backups/notes/rotating/20260103000000-notes.zip",
 });
 
-/** The folders of this device's lists Move offers: `f2`, then the default folder. */
-const DESTINATIONS: BackupDestination[] = [
-  {
-    path: "/mnt/drive/upriv-backups/notes",
-    choice: { kind: "row", number: 1, place: 1, name: "Travel drive", path: "/mnt/Travel-drive" },
-    folder: "/mnt/drive",
-  },
-  {
-    path: "/data/upriv-backups/notes",
-    choice: { kind: "fixed", choice: "default" },
-    folder: null,
-  },
-];
-
 // The same service objects on every render, as the app's context gives them.
 const services = vi.hoisted(() => ({
   dataFolder: {} as { pickFolder?: unknown },
   backups: {
-    destinations: async (): Promise<unknown> => [],
-    listBackups: async (): Promise<unknown> => ({ sections: [] }),
     renameBackup: async (..._args: unknown[]): Promise<unknown> => null,
     forgetFolder: async (..._args: unknown[]): Promise<void> => undefined,
   },
@@ -93,17 +76,26 @@ const services = vi.hoisted(() => ({
     dismiss: () => {},
     show: () => {},
     showError: () => {},
-    errorText: () => "",
+    errorText: (_error: unknown, fallback: string) => fallback,
   },
 }));
 services.dataFolder.pickFolder = pickFolder;
-services.backups.destinations = async () => DESTINATIONS;
-services.backups.listBackups = async () => BOTH;
 
-/** What the window lists from now on. */
-function listing(...sections: VaultBackupSection[]) {
-  services.backups.listBackups = async (): Promise<VaultBackupListing> => ({ sections });
+/** What core answers of these folders from now on. The next backup goes to `inUse`. */
+function holds(
+  held: HeldFolder[],
+  inUse: Parameters<typeof backupFolderCalls>[1] = { folder: "data" },
+  order = ["f2", "data"],
+) {
+  Object.assign(services.backups, backupFolderCalls(held, inUse, order));
 }
+
+/** The default folder in use, and a folder of the lists that holds nothing yet. */
+function holdsInData(...entries: VaultBackupEntry[]) {
+  holds([defaultFolder(entries), driveFolder([], {}, { recorded: false })]);
+}
+
+const IN_DRIVE = { folder: "f2" };
 
 /** Every translation asked for with params, so a test can read what a sentence names. */
 const listParams = vi.hoisted(() => [] as { key: string; params: Record<string, string> }[]);
@@ -114,7 +106,7 @@ vi.mock("@/i18n", () => ({
       if (params) listParams.push({ key, params });
       return key;
     },
-    locale: "en",
+    dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
   }),
 }));
 vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast }));
@@ -135,22 +127,22 @@ const vault: VaultListItem = {
 const EMPTY_QUEUE: DeleteQueueView = { running: null, waiting: [], deleteNowOffered: false };
 
 interface HarnessProps {
-  saveJob?: VaultBackupJob | null;
-  onStopSave?: () => void;
+  backupJob?: VaultBackupJob | null;
+  onStopBackup?: () => void;
   vaultRow?: VaultListItem;
   closeBackup?: (VaultCloseBackupWork & { stoppingSince: number | null }) | null;
   onStopCloseBackup?: () => void;
   changeBackup?: PasswordChangeBackupStep | null;
   onStopChangeBackup?: () => void;
   onCreateVaultFromBackup?: (backup: VaultBackupEntry) => void;
-  canSaveNow?: boolean;
+  canBackUpNow?: boolean;
   listRefreshToken?: number;
   exportJob?: BackupExportJob | null;
   onExport: (keys: readonly string[], destDir: string) => void;
   onExportBusy?: () => void;
   onStopExport?: () => void;
   moveJob?: BackupMoveJob | null;
-  onMove?: (keys: readonly string[], destDir: string) => void;
+  onMove?: (keys: readonly string[], folder: string) => void;
   onStopMove?: () => void;
   onClose?: () => void;
   deleteAllowed?: boolean;
@@ -163,14 +155,14 @@ interface HarnessProps {
 /** The window with the folder the vault list keeps. */
 function Harness({
   vaultRow = vault,
-  saveJob = null,
-  onStopSave = () => {},
+  backupJob = null,
+  onStopBackup = () => {},
   closeBackup = null,
   onStopCloseBackup = () => {},
   changeBackup = null,
   onStopChangeBackup = () => {},
   onCreateVaultFromBackup,
-  canSaveNow = true,
+  canBackUpNow = true,
   listRefreshToken = 0,
   exportJob = null,
   onExport,
@@ -190,11 +182,11 @@ function Harness({
   return createElement(VaultBackupsModal, {
     vault: vaultRow,
     open: true,
-    canSaveNow,
-    saveJob,
+    canBackUpNow,
+    backupJob,
     closeBackup,
-    onSaveNow: () => {},
-    onStopSave,
+    onBackUpNow: () => {},
+    onStopBackup,
     onStopCloseBackup,
     changeBackup,
     onStopChangeBackup,
@@ -313,7 +305,7 @@ const LEFT: VaultBackupDeleting = {
   key: "data/rotating/20251231000000-notes.zip",
   fileName: "20251231000000-notes.zip",
   name: "",
-  saved: false,
+  pinned: false,
   sizeBytes: 64,
   mode: "all",
 };
@@ -322,6 +314,8 @@ const LEFT: VaultBackupDeleting = {
 function follows(first: Element, second: Element): boolean {
   return Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
+
+beforeEach(() => holdsInData(PIN, PLAIN));
 
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -336,8 +330,6 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   pickFolder.mockReset();
-  services.backups.listBackups = async () => BOTH;
-  services.backups.destinations = async () => DESTINATIONS;
 });
 
 describe("Move backups", () => {
@@ -347,7 +339,7 @@ describe("Move backups", () => {
     fireEvent.click(rowAction(PLAIN, "modal.backup.move"));
     await within(row(PLAIN)).findByText("Travel drive");
     fireEvent.click(rowButton(PLAIN, "modal.backup.move"));
-    expect(onMove).toHaveBeenCalledWith([PLAIN_KEY], "/mnt/drive/upriv-backups/notes");
+    expect(onMove).toHaveBeenCalledWith([PLAIN_KEY], "f2");
     expect(screen.queryByText("modal.backup.move_to")).toBeNull();
   });
 
@@ -388,34 +380,35 @@ describe("Move backups", () => {
 
   it("names each folder as the lists do, and shows where the chosen one is", async () => {
     const onMove = vi.fn();
-    listing(dataSection([PLAIN]), folderSection("in_use", [ON_DRIVE]));
+    holds([driveFolder([ON_DRIVE]), defaultFolder([PLAIN])], IN_DRIVE);
     await show({ onMove });
     for (const entry of [PLAIN, ON_DRIVE]) fireEvent.click(rowBox(entry));
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move_selected" }));
     const select = await screen.findByRole("combobox");
     expect(select.textContent).toBe("Travel drive");
-    const [drive, defaultPath] = DESTINATIONS.map(({ path }) => path);
+    const [drive, inData] = [driveFolder([]), defaultFolder([])].map(({ folder }) => folder.path);
     // Under the select; the folder's own section names it too.
     const chosenPath = () => select.parentElement?.parentElement?.querySelector("bdi")?.textContent;
     expect(chosenPath()).toBe(drive);
 
     fireEvent.click(select);
-    fireEvent.click(screen.getByText("folder_list.choice.default"));
+    const options = document.querySelector<HTMLElement>("[role=listbox]")!;
+    fireEvent.click(within(options).getByText("folder_list.choice.default"));
     expect(select.textContent).toBe("folder_list.choice.default");
-    expect(chosenPath()).toBe(defaultPath);
+    expect(chosenPath()).toBe(inData);
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move" }));
-    expect(onMove).toHaveBeenCalledWith([ON_DRIVE.key], defaultPath);
+    expect(onMove).toHaveBeenCalledWith([ON_DRIVE.key], "data");
   });
 
   it("moves both tiers and skips items already at the destination", async () => {
     const onMove = vi.fn();
-    listing(dataSection([PIN, PLAIN]), folderSection("in_use", [ON_DRIVE]));
+    holds([driveFolder([ON_DRIVE]), defaultFolder([PIN, PLAIN])], IN_DRIVE);
     await show({ onMove });
     for (const entry of [PIN, PLAIN, ON_DRIVE]) fireEvent.click(rowBox(entry));
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move_selected" }));
     await screen.findByText("modal.backup.move_to");
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.move" }));
-    expect(onMove).toHaveBeenCalledWith([PIN_KEY, PLAIN_KEY], "/mnt/drive/upriv-backups/notes");
+    expect(onMove).toHaveBeenCalledWith([PIN_KEY, PLAIN_KEY], "f2");
   });
 
   /** Move of what is selected, in the bar under the list. */
@@ -423,7 +416,7 @@ describe("Move backups", () => {
     screen.getByRole<HTMLButtonElement>("button", { name: "modal.backup.move_selected" });
 
   it("is disabled, in the row's menu and for what is selected, with no other folder set up", async () => {
-    services.backups.destinations = async () => [DESTINATIONS[1]];
+    holds([defaultFolder([PIN, PLAIN])], { folder: "data" }, ["data"]);
     await show();
     fireEvent.click(rowBox(PLAIN));
     expect(moveSelected().disabled).toBe(true);
@@ -431,7 +424,7 @@ describe("Move backups", () => {
     expect(screen.queryByText("modal.backup.move_to")).toBeNull();
   });
 
-  it("is disabled for what is selected while an export reads one of them, a Save included", async () => {
+  it("is disabled for what is selected while an export reads one of them, a pinned one included", async () => {
     await show({ exportJob: job([PIN_KEY]) });
     fireEvent.click(rowBox(PLAIN));
     expect(moveSelected().disabled).toBe(false);
@@ -441,18 +434,18 @@ describe("Move backups", () => {
 
   it("closes its panel when the backup leaves the list", async () => {
     const other = backupEntry("20260100000000");
-    listing(dataSection([PIN, PLAIN, other]));
+    holdsInData(PIN, PLAIN, other);
     const onExport = vi.fn();
     const { rerender } = render(createElement(Harness, { onExport }));
     await screen.findByText(PLAIN.fileName);
     fireEvent.click(rowAction(PLAIN, "modal.backup.move"));
     await screen.findByText("modal.backup.move_to");
-    expect(rowBox(PIN).disabled).toBe(true);
+    // It is about one row: what is selected can still change.
+    expect(rowBox(PIN).disabled).toBe(false);
 
-    listing(dataSection([PIN, other]));
+    holdsInData(PIN, other);
     rerender(createElement(Harness, { onExport, listRefreshToken: 1 }));
     await waitFor(() => expect(screen.queryByText("modal.backup.move_to")).toBeNull());
-    expect(rowBox(PIN).disabled).toBe(false);
   });
 });
 
@@ -573,7 +566,7 @@ describe("VaultBackupsModal export", () => {
 
   it("bases the export hint on keys.length and falls back to the vault id when the backup's folder id is not a slug", async () => {
     const invalidId = backupEntry("20260101000000", { vaultId: "My Notes" });
-    listing(dataSection([PIN, invalidId]));
+    holdsInData(PIN, invalidId);
     listParams.length = 0;
     const onExport = vi.fn<(keys: readonly string[], destDir: string) => void>();
     const { rerender } = render(createElement(Harness, { onExport }));
@@ -595,7 +588,7 @@ describe("VaultBackupsModal export", () => {
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.export_selected" }));
     await screen.findByText("modal.backup.export_count");
 
-    listing(dataSection([invalidId]));
+    holdsInData(invalidId);
     listParams.length = 0;
     rerender(createElement(Harness, { onExport, listRefreshToken: 1 }));
     await waitFor(() => expect(screen.queryByText(PIN.fileName)).toBeNull());
@@ -621,7 +614,7 @@ describe("VaultBackupsModal close backup", () => {
   it("offers Cancel instead of Stop for a waiting manual backup", async () => {
     const cancel = vi.fn();
     await show({
-      saveJob: {
+      backupJob: {
         vaultId: "notes",
         id: "q",
         queued: true,
@@ -629,7 +622,7 @@ describe("VaultBackupsModal close backup", () => {
         startedAt: null,
         stoppingSince: null,
       },
-      onStopSave: cancel,
+      onStopBackup: cancel,
     });
     expect(screen.getByText("modal.backup.queued_note")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "action.stop" })).toBeNull();
@@ -702,9 +695,9 @@ describe("VaultBackupsModal sections", () => {
   });
 
   it("selects and clears only its own folder, its pins included", async () => {
-    listing(dataSection([PIN, PLAIN]), folderSection("in_use", [ON_DRIVE]));
+    holds([driveFolder([ON_DRIVE]), defaultFolder([PIN, PLAIN])], IN_DRIVE);
     await show();
-    const [dataFolder, inUse] = sectionBoxes();
+    const [inUse, dataFolder] = sectionBoxes();
 
     fireEvent.click(dataFolder);
     expect(rowBox(PIN).checked).toBe(true);
@@ -723,15 +716,15 @@ describe("VaultBackupsModal sections", () => {
 
   it("lists a folder's pins before its other backups, under their own heading", async () => {
     await show();
-    const saves = screen.getByText("modal.backup.section.saves");
+    const pinned = screen.getByText("modal.backup.section.pinned");
     const rotating = screen.getByText("modal.backup.section.rotating");
-    expect(follows(saves, row(PIN))).toBe(true);
+    expect(follows(pinned, row(PIN))).toBe(true);
     expect(follows(row(PIN), rotating)).toBe(true);
     expect(follows(rotating, row(PLAIN))).toBe(true);
   });
 
   it("shows a folder partly chosen, and takes the rest on its box", async () => {
-    listing(dataSection([PIN, PLAIN, backupEntry("20260100000000")]));
+    holdsInData(PIN, PLAIN, backupEntry("20260100000000"));
     await show();
     const [box] = sectionBoxes();
     fireEvent.click(rowBox(PLAIN));
@@ -745,7 +738,7 @@ describe("VaultBackupsModal sections", () => {
   it("collapses from its header, and its box never toggles it", async () => {
     await show();
     const header = screen.getByRole("button", {
-      name: "modal.backup.group.default folder_list.badge.in_use",
+      name: "folder_list.choice.default folder_list.badge.in_use",
     });
     expect(header.getAttribute("aria-expanded")).toBe("true");
 
@@ -757,7 +750,7 @@ describe("VaultBackupsModal sections", () => {
   });
 
   it("has no select-all for a single backup", async () => {
-    listing(dataSection([PLAIN]));
+    holdsInData(PLAIN);
     await show();
     expect(screen.queryAllByLabelText("modal.backup.select_section")).toEqual([]);
   });
@@ -789,12 +782,14 @@ describe("VaultBackupsModal delete", () => {
     expect(screen.getByText("modal.backup.rename")).toBeDefined();
   });
 
-  it("keeps a row to its ⋯ menu, then Save at its end, and the menu opens the folder", async () => {
+  it("keeps a row to its pin, then its ⋯ menu at the end, and the menu opens the folder", async () => {
     await show();
     const buttons = within(row(PLAIN)).getAllByRole("button");
     expect(
       buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent),
-    ).toEqual(["action.row_options", "modal.backup.save"]);
+    ).toEqual(["modal.backup.pin", "action.row_options"]);
+    // A pinned one has no pin to press: its ⋯ menu stays in the same place.
+    expect(within(row(PIN)).queryByRole("button", { name: "modal.backup.pin" })).toBeNull();
     expect(rowAction(PLAIN, "action.open_folder").disabled).toBe(false);
   });
 
@@ -881,7 +876,7 @@ describe("VaultBackupsModal delete", () => {
     expect(within(row(PLAIN)).getByText("vault.status.queued")).not.toBeNull();
     expect(rowBox(PLAIN).disabled).toBe(true);
     expect(screen.queryAllByLabelText("modal.backup.select_section")).toHaveLength(0);
-    expect(rowButton(PLAIN, "modal.backup.save").disabled).toBe(true);
+    expect(rowButton(PLAIN, "modal.backup.pin").disabled).toBe(true);
     const menu = within(rowMenu(PLAIN));
     for (const name of [
       "action.create_vault_from_backup",
@@ -964,7 +959,7 @@ describe("VaultBackupsModal delete", () => {
 
   it("finishes the deletes that did not finish: Continue, or Delete now after its window", async () => {
     const onDelete = vi.fn((_keys: readonly string[], _mode: DeleteMode, _now: boolean) => true);
-    listing({ ...dataSection([PLAIN]), deleting: [LEFT] });
+    holds([defaultFolder([PLAIN], { deleting: [LEFT] })]);
     await show({ onDelete });
     expect(screen.getByText("modal.backup.unfinished_notice_one")).not.toBeNull();
     expect(screen.getByText("vault.status.delete_unfinished")).not.toBeNull();
@@ -977,7 +972,7 @@ describe("VaultBackupsModal delete", () => {
   });
 
   it("holds Continue while deleting is not allowed, and offers no Delete now when none overwrites", async () => {
-    listing({ ...dataSection([PLAIN]), deleting: [{ ...LEFT, mode: "none" }] });
+    holds([defaultFolder([PLAIN], { deleting: [{ ...LEFT, mode: "none" }] })]);
     await show({ deleteAllowed: false });
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: "action.continue_delete" }).disabled,
@@ -986,7 +981,7 @@ describe("VaultBackupsModal delete", () => {
   });
 
   it("shows a zip whose delete the queue runs as deleting, with no notice", async () => {
-    listing({ ...dataSection([PLAIN]), deleting: [LEFT] });
+    holds([defaultFolder([PLAIN], { deleting: [LEFT] })]);
     await show({
       deleteQueue: {
         running: runningBackupDelete([LEFT.key]),
@@ -1002,58 +997,142 @@ describe("VaultBackupsModal delete", () => {
 
 describe("VaultBackupsModal places", () => {
   it("shows a folder and a tier only when they hold backups", async () => {
-    listing(dataSection([PLAIN]), folderSection("in_use", []));
+    holds([driveFolder([]), defaultFolder([PLAIN])], IN_DRIVE);
     await show();
 
-    expect(screen.getByText("modal.backup.group.default")).toBeTruthy();
-    expect(screen.queryByText("modal.backup.group.in_use")).toBeNull();
+    expect(screen.getByText("folder_list.choice.default")).toBeTruthy();
+    expect(screen.queryByText("Travel drive")).toBeNull();
     expect(screen.getByText("modal.backup.section.rotating")).toBeTruthy();
-    expect(screen.queryByText("modal.backup.section.saves")).toBeNull();
+    expect(screen.queryByText("modal.backup.section.pinned")).toBeNull();
   });
 
-  it("puts each backup in its own folder, named in the section with its device", async () => {
-    listing(dataSection([PLAIN]), folderSection("in_use", [ON_DRIVE]));
+  it("puts each backup in its own folder, called by its name, with its path and device", async () => {
+    holds([driveFolder([ON_DRIVE]), defaultFolder([PLAIN])], IN_DRIVE);
     await show();
 
-    const heading = screen.getByText("modal.backup.group.in_use");
-    expect(heading.closest("button")?.contains(screen.getByText("folder_list.badge.in_use"))).toBe(
-      true,
-    );
-    expect(screen.getAllByText("folder_list.badge.in_use")).toHaveLength(1);
-    expect(screen.getByText("modal.backup.group.default")).toBeTruthy();
+    const heading = screen.getByText("Travel drive");
+    const badge = await screen.findByText("folder_list.badge.in_use");
+    expect(heading.closest("button")?.contains(badge)).toBe(true);
     const folder = screen.getByText("/mnt/drive/upriv-backups/notes");
     expect(follows(folder, row(ON_DRIVE))).toBe(true);
+    expect(follows(row(ON_DRIVE), screen.getByText("folder_list.choice.default"))).toBe(true);
     expect(within(row(ON_DRIVE)).queryByText(ON_DRIVE.path)).toBeNull();
     expect(screen.getByText("modal.backup.folder.written_by")).toBeTruthy();
+    expect(screen.queryByText("modal.backup.folder.not_in_use")).toBeNull();
+  });
+
+  it("calls a folder with no name by where it is", async () => {
+    holds([defaultFolder([PLAIN]), driveFolder([ON_DRIVE], {}, { name: "" })]);
+    await show();
+
+    expect(screen.getByText("modal.backup.title · drive")).toBeTruthy();
   });
 
   it("says Upriv no longer writes to a folder that is not in use", async () => {
-    listing(dataSection([PLAIN]), folderSection("other", [ON_DRIVE]));
+    holds([defaultFolder([PLAIN]), driveFolder([ON_DRIVE])]);
     await show();
 
-    expect(screen.getByText("modal.backup.group.other")).toBeTruthy();
     expect(screen.getByText("modal.backup.folder.not_in_use")).toBeTruthy();
   });
 
+  it("shows the folders that answered while one does not, whose place a skeleton holds", async () => {
+    let answer: (listing: BackupFolderListing) => void = () => undefined;
+    const slow = driveFolder([ON_DRIVE]);
+    holds([slow, defaultFolder([PLAIN])], IN_DRIVE);
+    const { listFolder } = services.backups as unknown as BackupFolderReader;
+    Object.assign(services.backups, {
+      listFolder: (id: string, folder: string) =>
+        folder === "f2"
+          ? new Promise<BackupFolderListing>((resolve) => (answer = resolve))
+          : listFolder(id, folder),
+    });
+    await show();
+
+    expect(screen.getByText("Travel drive")).toBeTruthy();
+    expect(screen.getByRole("status", { name: "modal.backup.loading" })).toBeTruthy();
+    expect(rowAction(PLAIN, "action.delete").disabled).toBe(false);
+
+    await act(async () => answer(slow.listing));
+    expect(row(ON_DRIVE)).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "modal.backup.loading" })).toBeNull();
+  });
+
+  it("keeps the list, what is selected, and the open panel while it reads again", async () => {
+    const onExport = vi.fn();
+    const { rerender } = render(createElement(Harness, { onExport }));
+    await screen.findByText(PLAIN.fileName);
+    fireEvent.click(rowBox(PIN));
+    fireEvent.click(rowAction(PLAIN, "modal.backup.rename"));
+    fireEvent.change(screen.getByLabelText("modal.backup.rename_label"), {
+      target: { value: "Trip" },
+    });
+
+    let answer: () => void = () => undefined;
+    const again = new Promise<BackupFolderListing>((resolve) => {
+      answer = () => resolve(defaultFolder([PIN, PLAIN]).listing);
+    });
+    Object.assign(services.backups, { listFolder: () => again });
+    rerender(createElement(Harness, { onExport, listRefreshToken: 1 }));
+    const stays = () => {
+      expect(rowBox(PIN).checked).toBe(true);
+      expect(within(row(PLAIN)).getByDisplayValue("Trip")).toBeTruthy();
+    };
+    stays();
+    await act(async () => answer());
+    stays();
+  });
+
+  it("says why one folder failed, and asks that one alone again", async () => {
+    holds([driveFolder([ON_DRIVE]), defaultFolder([PLAIN])], IN_DRIVE);
+    const { listFolder } = services.backups as unknown as BackupFolderReader;
+    const asked = vi.fn(async (id: string, folder: string) =>
+      folder === "f2" && asked.mock.calls.length < 3
+        ? Promise.reject(new Error("io_error"))
+        : listFolder(id, folder),
+    );
+    Object.assign(services.backups, { listFolder: asked });
+    await show();
+    expect((await screen.findByRole("alert")).textContent).toBe("modal.backup.folder.load_failed");
+    expect(screen.queryByRole("button", { name: "modal.backup.folder.forget" })).toBeNull();
+
+    asked.mockClear();
+    Object.assign(services.backups, { listFolder });
+    fireEvent.click(screen.getByRole("button", { name: "action.retry" }));
+    await screen.findByText(ON_DRIVE.fileName);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says why the folders could not be named, and keeps Back up now", async () => {
+    const { folders } = services.backups as unknown as BackupFolderReader;
+    Object.assign(services.backups, { folders: async () => Promise.reject(new Error("io_error")) });
+    render(createElement(Harness, { onExport: () => {} }));
+    expect((await screen.findByRole("alert")).textContent).toBe("modal.backup.load_failed");
+    expect(screen.getByRole("button", { name: "modal.backup.backup_now" })).toBeTruthy();
+
+    Object.assign(services.backups, { folders });
+    fireEvent.click(screen.getByRole("button", { name: "action.retry" }));
+    await screen.findByText(PLAIN.fileName);
+  });
+
   it("keeps Back up now and says so when there are no backups", async () => {
-    listing(dataSection([]));
+    holdsInData();
     render(createElement(Harness, { onExport: () => {} }));
 
     expect(await screen.findByText("modal.backup.empty")).toBeTruthy();
     expect(screen.getByRole("button", { name: "modal.backup.backup_now" })).toBeTruthy();
-    expect(screen.queryByText("modal.backup.group.default")).toBeNull();
+    expect(screen.queryByText("folder_list.choice.default")).toBeNull();
   });
 
   it("shows a folder that cannot be reached with Retry and Forget", async () => {
     const forgetFolder = vi.fn(async () => undefined);
     services.backups.forgetFolder = forgetFolder;
-    listing(
-      dataSection([PLAIN]),
-      folderSection("other", [], { path: "/mnt/gone/upriv-backups/notes", status: "missing" }),
-    );
+    holds([
+      defaultFolder([PLAIN]),
+      driveFolder([], { path: "/mnt/gone/upriv-backups/notes", status: "missing" }),
+    ]);
     await show();
 
-    expect(screen.getByText("folder_list.status.missing")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("folder_list.status.missing");
     expect(screen.getByText("/mnt/gone/upriv-backups/notes")).toBeTruthy();
     expect(screen.getByRole("button", { name: "action.retry" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "modal.backup.folder.forget" }));
@@ -1061,18 +1140,91 @@ describe("VaultBackupsModal places", () => {
   });
 
   it("says nothing about a folder that works", async () => {
-    listing(dataSection([PLAIN]), folderSection("in_use", [ON_DRIVE]));
+    holds([driveFolder([ON_DRIVE]), defaultFolder([PLAIN])], IN_DRIVE);
     await show();
 
     expect(screen.queryByRole("button", { name: "action.retry" })).toBeNull();
   });
 
   it("offers no Open folder for a backup whose folder does not answer", async () => {
-    listing(dataSection([PLAIN]), folderSection("other", [ON_DRIVE], { status: "missing" }));
+    holds([defaultFolder([PLAIN]), driveFolder([ON_DRIVE], { status: "missing" })]);
     await show();
 
     expect(within(rowMenu(ON_DRIVE)).queryByText("action.open_folder")).toBeNull();
     expect(within(rowMenu(PLAIN)).queryByText("action.open_folder")).not.toBeNull();
+  });
+});
+
+describe("VaultBackupsModal one panel", () => {
+  const FIELDS = {
+    "modal.backup.move": "modal.backup.move_to",
+    "modal.backup.export": "modal.export_folder.label",
+    "modal.backup.rename": "modal.backup.rename_hint",
+    "action.delete": "modal.backup.delete_confirm",
+  } as const;
+  /** The actions whose panel shows now. */
+  const open = () =>
+    Object.entries(FIELDS).flatMap(([action, text]) => (screen.queryByText(text) ? [action] : []));
+
+  it("opens each in place of the other, and closes it when pressed again", async () => {
+    await show();
+    const actions = Object.keys(FIELDS);
+    for (const action of [...actions, ...actions.reverse()]) {
+      if (open()[0] === action) continue;
+      fireEvent.click(rowAction(PLAIN, action));
+      expect(open()).toEqual([action]);
+    }
+    fireEvent.click(rowAction(PLAIN, open()[0]));
+    expect(open()).toEqual([]);
+  });
+
+  it("goes from one of a row to one of the selection, which locks the selection", async () => {
+    await show();
+    fireEvent.click(rowAction(PLAIN, "modal.backup.export"));
+    fireEvent.click(rowBox(PIN));
+    expect(open()).toEqual(["modal.backup.export"]);
+
+    const moveSelected = screen.getByRole("button", { name: "modal.backup.move_selected" });
+    fireEvent.click(moveSelected);
+    expect(open()).toEqual(["modal.backup.move"]);
+    expect(moveSelected.getAttribute("aria-expanded")).toBe("true");
+    expect(rowBox(PLAIN).disabled).toBe(true);
+    expect(sectionBoxes()[0].disabled).toBe(true);
+
+    fireEvent.click(moveSelected);
+    expect(open()).toEqual([]);
+    expect(rowBox(PLAIN).disabled).toBe(false);
+  });
+
+  it("starts each delete confirmation with nothing typed", async () => {
+    await show();
+    fireEvent.click(rowAction(PLAIN, "action.delete"));
+    fireEvent.change(screen.getByLabelText("modal.backup.delete_confirm"), {
+      target: { value: "notes_1" },
+    });
+    fireEvent.click(rowAction(PIN, "action.delete"));
+    expect(screen.getByLabelText<HTMLInputElement>("modal.backup.delete_confirm").value).toBe("");
+  });
+});
+
+describe("VaultBackupsModal pin", () => {
+  it("pins a backup from its row", async () => {
+    const pin = vi.fn(async () => undefined);
+    Object.assign(services.backups, { pin });
+    await show();
+    fireEvent.click(rowButton(PLAIN, "modal.backup.pin"));
+    await waitFor(() => expect(pin).toHaveBeenCalledExactlyOnceWith("notes", PLAIN_KEY));
+  });
+
+  it("pins what is selected and not pinned yet, and offers no pin with only pinned ones", async () => {
+    const pin = vi.fn(async () => undefined);
+    Object.assign(services.backups, { pin });
+    await show();
+    fireEvent.click(rowBox(PIN));
+    expect(screen.queryByRole("button", { name: "modal.backup.pin_selected" })).toBeNull();
+    fireEvent.click(rowBox(PLAIN));
+    fireEvent.click(screen.getByRole("button", { name: "modal.backup.pin_selected" }));
+    await waitFor(() => expect(pin).toHaveBeenCalledExactlyOnceWith("notes", PLAIN_KEY));
   });
 });
 
@@ -1101,7 +1253,7 @@ describe("VaultBackupsModal rename", () => {
 
   it("stops taking characters at the room its folder's path leaves", async () => {
     const NARROW = backupEntry("20260102000000", { nameRoom: { units: 6, bytes: 227 } });
-    listing(dataSection([PLAIN, NARROW]));
+    holdsInData(PLAIN, NARROW);
     await show();
 
     fireEvent.click(rowAction(NARROW, "modal.backup.rename"));
@@ -1112,7 +1264,7 @@ describe("VaultBackupsModal rename", () => {
 
   it("says when its folder's path leaves no room for a name", async () => {
     const NONE = backupEntry("20260103000000", { nameRoom: { units: 0, bytes: 227 } });
-    listing(dataSection([PLAIN, NONE]));
+    holdsInData(PLAIN, NONE);
     await show();
 
     fireEvent.click(rowAction(NONE, "modal.backup.rename"));
@@ -1126,7 +1278,7 @@ describe("VaultBackupsModal rename", () => {
 describe("VaultBackupsModal row metadata and notices", () => {
   it("marks only the backups that are not on record here", async () => {
     const other = backupEntry("20260405120000", { onRecord: false });
-    listing(dataSection([PLAIN, other]));
+    holdsInData(PLAIN, other);
     await show();
     expect(within(row(PLAIN)).queryByText("modal.backup.not_on_record")).toBeNull();
     expect(within(row(other)).getByText("modal.backup.not_on_record")).toBeTruthy();
@@ -1138,7 +1290,7 @@ describe("VaultBackupsModal row metadata and notices", () => {
       weakerUnlock: true,
       differentPassword: true,
     });
-    listing(dataSection([PLAIN, STRONGER, WEAKER_AND_PW]));
+    holdsInData(PLAIN, STRONGER, WEAKER_AND_PW);
     await show();
 
     expect(within(row(PLAIN)).getByText("notes")).toBeTruthy();

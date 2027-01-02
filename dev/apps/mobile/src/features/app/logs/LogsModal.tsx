@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import {
   formatBytes,
-  formatLogFileDate,
+  formatIsoDate,
+  type DateFormat,
   MODAL_CLOSE_MS,
   parseLogLine,
   logSeqRange,
@@ -26,6 +27,7 @@ import {
   ModalFooterActions,
   Toast,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useOperationLimit, useToast } from "@upriv/shared/react";
 import { logLevelColor } from "./logFormat";
 import { saveLogsZip } from "./saveLogsZip";
@@ -40,7 +42,7 @@ interface LogsModalProps {
  * (same contract as desktop `useAppLogs.loadFileContent`).
  */
 export function LogsModal({ open, onClose }: LogsModalProps) {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { colors, typography } = useTheme();
   const logService = useLogService();
   const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
@@ -409,7 +411,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
       titleIcon="terminal"
       contextTitle={activeFile?.filename}
       onClose={onClose}
-      panelClassName="max-w-5xl"
+      size="wide"
       bodyScroll={!activeFile}
       footer={footer}
       overlay={<Toast toast={toast} onDismiss={dismissToast} />}
@@ -430,10 +432,6 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
                 {t("loading.timed_out")}
               </Text>
               <Button label={t("action.retry")} variant="primary" onPress={retryList} />
-            </View>
-          ) : listLoading && listLimit.visible ? (
-            <View style={styles.center}>
-              <Text style={typography.mono}>{t("modal.logs.loading")}</Text>
             </View>
           ) : !listLoading && listFailed && files.length === 0 && !integrityHideEmpty ? (
             <View style={styles.center}>
@@ -468,7 +466,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
                 <LogFileRow
                   key={entry.filename}
                   entry={entry}
-                  locale={locale}
+                  dateFormat={dateFormat}
                   checked={selectable && selected.has(entry.filename)}
                   selectionDisabled={deleteTargets !== null || Boolean(openingFilename)}
                   opening={openingFilename === entry.filename}
@@ -552,7 +550,7 @@ function LogListToolbar({
 
 interface LogFileRowProps {
   entry: AppLogFile;
-  locale: string;
+  dateFormat: DateFormat;
   checked: boolean;
   selectionDisabled: boolean;
   opening?: boolean;
@@ -567,7 +565,7 @@ interface LogFileRowProps {
 
 function LogFileRow({
   entry,
-  locale,
+  dateFormat,
   checked,
   selectionDisabled,
   opening = false,
@@ -625,7 +623,7 @@ function LogFileRow({
             ) : null}
           </View>
           <Text style={typography.caption}>
-            {formatLogFileDate(entry.createdAt, locale)}
+            {formatIsoDate(entry.createdAt, dateFormat)}
             <Text> · </Text>
             <Text style={typography.mono}>
               {t("modal.logs.meta", {

@@ -1,11 +1,13 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
 import { SECRET_FENCE_PREFIX } from "../file-manager/secretFence";
+import { formatIsoDate, type DateFormat } from "../format/datetime";
 import {
   serializeWorkspaceSnapshot,
   WORKSPACE_SNAPSHOT_FORMAT_VERSION,
 } from "../file-manager/workspaceSnapshot";
 import { DEFAULT_KDF_COST, kdfCostLabel } from "../vault-settings/kdf";
+import { storageModeIsPlaintext } from "../vault";
 import { createVaultMakesNewStore, type ImportDecision } from "./importKind";
 import type { CreateVaultResult } from "./types";
 
@@ -29,14 +31,24 @@ export interface VaultWelcomeFiles {
 
 export interface VaultWelcomeContext {
   t: (key: I18nKey, params?: I18nParams) => string;
-  locale: string;
+  /** The note keeps the form its date had when the vault was made. */
+  dateFormat: DateFormat;
+  /** A phone shows no encrypted vault as a folder, so a note made there leaves other apps out. */
+  onPhone: boolean;
   now?: Date;
 }
 
 const CODE_FENCE = "```";
 
-/** Inline code span showing an opening hidden fence (e.g. ```` ```* ````). */
-function inlineSecretFence(label = ""): string {
+/** What a sentence of the note is called under `vault.welcome_readme.` in the locales. */
+type WelcomeKey = I18nKey extends infer Key
+  ? Key extends `vault.welcome_readme.${infer Name}`
+    ? Name
+    : never
+  : never;
+
+/** Inline code span showing how a hidden block opens (e.g. ```` ```*password ````). */
+function inlineSecretFence(label: string): string {
   return `\`\`\`\` ${CODE_FENCE}${SECRET_FENCE_PREFIX}${label} \`\`\`\``;
 }
 
@@ -46,14 +58,6 @@ function inlineMarkdownText(value: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/[\\`*_[\]<>|~#]/g, "\\$&");
-}
-
-function createdLabel(now: Date, locale: string): string {
-  try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" }).format(now);
-  } catch {
-    return now.toISOString();
-  }
 }
 
 /**
@@ -71,90 +75,87 @@ export function vaultGetsWelcomeReadme(result: ImportDecision): boolean {
  * so a new locale needs no code. `undefined` when this create gets no note.
  */
 export function buildVaultWelcomeFiles(
-  result: ImportDecision & Pick<CreateVaultResult, "displayName" | "kdf">,
-  { t, locale, now = new Date() }: VaultWelcomeContext,
+  result: ImportDecision & Pick<CreateVaultResult, "displayName" | "kdf" | "storageMode">,
+  { t, dateFormat, onPhone, now = new Date() }: VaultWelcomeContext,
 ): VaultWelcomeFiles | undefined {
   if (!vaultGetsWelcomeReadme(result)) return undefined;
 
-  const field = (key: I18nKey, value: string) => `- **${t(key)}:** ${value}`;
+  const text = (key: WelcomeKey, params?: I18nParams) => t(`vault.welcome_readme.${key}`, params);
   /** The name of a control or window, as the screens show it. */
   const label = (key: I18nKey) => `**${t(key)}**`;
+  const section = (heading: WelcomeKey, ...body: string[]) => [
+    `## ${text(heading)}`,
+    "",
+    ...body,
+    "",
+  ];
+  const row = (name: string, value: string) => `| ${name} | ${value} |`;
+  const name = inlineMarkdownText(result.displayName);
   const views = {
     read: label("modal.file_manager.markdown.preview"),
     code: label("modal.file_manager.markdown.source"),
   };
+  const secretLabel = text("secret_label");
+
   const lines = [
-    `# ${inlineMarkdownText(result.displayName)}`,
+    `# ${name}`,
     "",
-    t("vault.welcome_readme.intro"),
+    text("intro"),
     "",
-    `## ${t("vault.welcome_readme.about_heading")}`,
-    "",
-    field("vault.welcome_readme.field.name", inlineMarkdownText(result.displayName)),
-    field("vault.welcome_readme.field.created", createdLabel(now, locale)),
-    field(
-      "vault.welcome_readme.field.unlock_effort",
-      kdfCostLabel(result.kdf ?? DEFAULT_KDF_COST, locale, t),
+    row(text("field.name"), name),
+    "| --- | --- |",
+    row(text("field.created"), formatIsoDate(now.toISOString(), dateFormat)),
+    row(
+      text("field.unlock_effort"),
+      kdfCostLabel(result.kdf ?? DEFAULT_KDF_COST, dateFormat.locale, t),
     ),
     "",
-    `## ${t("vault.welcome_readme.features_heading")}`,
-    "",
-    `- ${t("vault.welcome_readme.feature.import")}`,
-    `- ${t("vault.welcome_readme.feature.open")}`,
-    `- ${t("vault.welcome_readme.feature.markdown", views)}`,
-    `- ${t("vault.welcome_readme.feature.search")}`,
-    "",
-    `## ${t("vault.welcome_readme.unlocked_heading")}`,
-    "",
-    t("vault.welcome_readme.unlocked_body", {
-      setting: label("modal.vault_settings.field.unlocked_folder.when_encrypted"),
-      section: label("modal.vault_settings.section.unlocked_folder"),
-    }),
-    "",
-    t("vault.welcome_readme.unlocked_plain"),
-    "",
-    `## ${t("vault.welcome_readme.backups_heading")}`,
-    "",
-    t("vault.welcome_readme.backups_body", {
-      setting: label("modal.vault_settings.field.backup.enabled"),
-      section: label("modal.vault_settings.section.backup"),
-    }),
-    "",
-    t("vault.welcome_readme.backups_window", { backups: label("action.backups") }),
-    "",
-    `## ${t("vault.welcome_readme.tips_heading")}`,
-    "",
-    `- ${t("vault.welcome_readme.tip.encrypted")}`,
-    `- ${t("vault.welcome_readme.tip.lock")}`,
-    `- ${t("vault.welcome_readme.tip.password")}`,
-    `- ${t("vault.welcome_readme.tip.name")}`,
-    `- ${t("vault.welcome_readme.tip.export", { export: label("action.export_vault") })}`,
-    "",
-    `## ${t("vault.welcome_readme.secret_heading")}`,
-    "",
-    t("vault.welcome_readme.secret_body", {
-      fence: inlineSecretFence(),
-      read: views.read,
-      copy: label("modal.file_manager.markdown.copy"),
-    }),
-    "",
-    // An unlabeled hidden block (`*` fence prefix).
-    `${CODE_FENCE}${SECRET_FENCE_PREFIX}`,
-    t("vault.welcome_readme.secret_example"),
-    CODE_FENCE,
-    "",
-    t("vault.welcome_readme.secret_labeled_body", {
-      fence: inlineSecretFence(t("vault.welcome_readme.secret_labeled_fence")),
-    }),
-    "",
-    // A labeled hidden block: the leading `*` hides it and drops from the label.
-    `${CODE_FENCE}${SECRET_FENCE_PREFIX}${t("vault.welcome_readme.secret_labeled_fence")}`,
-    t("vault.welcome_readme.secret_labeled_example"),
-    CODE_FENCE,
-    "",
+    ...section(
+      "start_heading",
+      `- ${text("start.import")}`,
+      `- ${text("start.open")}`,
+      `- ${text("start.lock")}`,
+    ),
+    ...section(
+      "originals_heading",
+      text("originals_body", {
+        overwrite: label("overwrite.title"),
+        more: label("app.menu.more"),
+      }),
+    ),
+    ...section(
+      "access_heading",
+      `- ${text("access.password")}`,
+      `- ${text("access.backups")}`,
+      `- ${text("access.name")}`,
+    ),
+    ...(onPhone
+      ? []
+      : section(
+          "apps_heading",
+          storageModeIsPlaintext(result.storageMode)
+            ? text("apps_plain")
+            : text("apps_encrypted", {
+                setting: label("modal.vault_settings.field.unlocked_folder.when_encrypted"),
+                section: label("modal.vault_settings.section.unlocked_folder"),
+              }),
+        )),
+    ...section(
+      "secret_heading",
+      text("secret_body", {
+        fence: inlineSecretFence(secretLabel),
+        read: views.read,
+        copy: label("modal.file_manager.markdown.copy"),
+      }),
+      "",
+      // The leading `*` hides the block and drops from its label.
+      `${CODE_FENCE}${SECRET_FENCE_PREFIX}${secretLabel}`,
+      text("secret_example"),
+      CODE_FENCE,
+    ),
     "---",
     "",
-    t("vault.welcome_readme.footer", views),
+    text("footer", views),
     "",
   ];
 

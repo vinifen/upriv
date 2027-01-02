@@ -10,7 +10,7 @@
 //! 3. Free space for the change itself: its largest file, twice the index,
 //!    and [`SPACE_MARGIN`]. Short of that, the change is refused with the
 //!    sizes.
-//! 4. The save of the store as it is, when **Back up first** is on and there
+//! 4. A pinned backup of the store as it is, when **Back up first** is on and there
 //!    is room ([`backup_before_password_change`]), positions list included.
 //!    No room or a failure skips it; the change goes on. Then the open's
 //!    checks apply and the list goes ([`ClosedStore::changing`]).
@@ -88,9 +88,9 @@ pub(crate) const KEYS_AT_START: usize = MAX_KEYS - 2;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordChangeResult {
-    /// The save written before the change, by its file name.
+    /// The backup written before the change, by its file name.
     pub backup: Option<String>,
-    /// Why no save was written.
+    /// Why no backup was written.
     pub backup_skipped: Option<BackupSkip>,
     /// Files with a part the vault could not read, or whose data is missing:
     /// those parts can no longer be read from the vault.
@@ -108,7 +108,7 @@ pub struct PasswordChangeFinishResult {
 }
 
 /// Change the password of the closed vault `vault_id` from `current` to
-/// `new`, as the job `job_id`. `back_up_first` writes a save of the store
+/// `new`, as the job `job_id`. `back_up_first` writes a pinned backup
 /// before anything changes, when there is room for it.
 pub fn change_vault_password(
     root: &DataFolder,
@@ -149,7 +149,7 @@ pub fn change_vault_password(
                 (None, Some(BackupSkip::Off))
             };
             job.ensure_running()?;
-            // The save above carries the positions list, which goes now.
+            // The backup above carries the positions list, which goes now.
             store.changing(|store| {
                 store.settle()?;
                 store.erase_waiting(Some(job));
@@ -1213,7 +1213,7 @@ mod tests {
         let saved: Vec<_> = list_backups(&root, "notes")
             .unwrap()
             .into_iter()
-            .filter(|entry| entry.saved)
+            .filter(|entry| entry.pinned)
             .collect();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].file_name, name);
@@ -1453,7 +1453,7 @@ mod tests {
 
     /// In both modes that overwrite, a change leaves no old blob: each is
     /// stripped, and in Overwrite everything erased in full, by the change
-    /// itself. What waited is erased, the save of Back up first carries the
+    /// itself. What waited is erased, the backup of Back up first carries the
     /// list the vault had, and the list the change writes is that of the
     /// tree it sealed.
     #[cfg(unix)]
@@ -1477,16 +1477,17 @@ mod tests {
 
             let result = change(&root, true).unwrap();
 
-            let name = result.backup.expect("a save with room for it");
-            let save = list_backups(&root, "notes")
+            let name = result.backup.expect("a backup with room for it");
+            let written = list_backups(&root, "notes")
                 .unwrap()
                 .into_iter()
                 .find(|entry| entry.file_name == name)
                 .unwrap();
-            let zip = crate::vault::backup::locate_backup_zip(&root, "notes", &save.key).unwrap();
+            let zip =
+                crate::vault::backup::locate_backup_zip(&root, "notes", &written.key).unwrap();
             assert!(
                 crate::vault::zip_io::store_zip_ranges(&zip).is_some(),
-                "{mode:?}: the save holds a list that counts for its index"
+                "{mode:?}: the backup holds a list that counts for its index"
             );
             assert!(!item.host_exists(), "{mode:?}");
             assert!(zeroed(&item_seen), "{mode:?}");

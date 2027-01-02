@@ -47,7 +47,7 @@ export function UnlockedFolderConfirmModal({
       contextTitle={vaultName ?? undefined}
       onClose={onReject}
       dismissible={false}
-      panelClassName="max-w-md"
+      size="question"
       rootClassName="z-[140]"
       footer={
         <div className="flex flex-wrap justify-end gap-2">

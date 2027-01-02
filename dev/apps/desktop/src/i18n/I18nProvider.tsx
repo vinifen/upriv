@@ -1,20 +1,37 @@
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { I18nContext, type I18nContextValue } from "./context";
-import { catalogTranslator, DEFAULT_LOCALE, interpolate, loadLocale } from "@upriv/shared";
+import {
+  catalogTranslator,
+  DATE_ORDERS,
+  DEFAULT_LOCALE,
+  interpolate,
+  loadLocale,
+  TIME_FORMATS,
+  type DateFormat,
+  type DateOrder,
+  type TimeFormat,
+} from "@upriv/shared";
 import type { I18nCatalog, I18nKey, I18nParams, LocaleId } from "./types";
 
 interface I18nProviderProps {
   locale?: LocaleId;
+  timeFormat?: TimeFormat;
+  dateOrder?: DateOrder;
   children: ReactNode;
 }
 
-function createFallbackValue(locale: LocaleId): I18nContextValue {
+function createFallbackValue(locale: LocaleId, dateFormat: DateFormat): I18nContextValue {
   const catalog = {} as I18nCatalog;
   const t = (key: I18nKey, params?: I18nParams): string => interpolate(key, params);
-  return { locale, catalog, t, ready: false };
+  return { locale, catalog, t, dateFormat, ready: false };
 }
 
-export function I18nProvider({ locale = DEFAULT_LOCALE, children }: I18nProviderProps) {
+export function I18nProvider({
+  locale = DEFAULT_LOCALE,
+  timeFormat = TIME_FORMATS[0],
+  dateOrder = DATE_ORDERS[0],
+  children,
+}: I18nProviderProps) {
   const [activeLocale, setActiveLocale] = useState(locale);
   const [catalog, setCatalog] = useState<I18nCatalog | null>(null);
 
@@ -38,9 +55,11 @@ export function I18nProvider({ locale = DEFAULT_LOCALE, children }: I18nProvider
   }, [locale]);
 
   const value = useMemo<I18nContextValue>(() => {
-    if (!catalog) return createFallbackValue(activeLocale);
-    return { locale: activeLocale, catalog, t: catalogTranslator(catalog), ready: true };
-  }, [activeLocale, catalog]);
+    const dateFormat: DateFormat = { locale: activeLocale, timeFormat, dateOrder };
+    if (!catalog) return createFallbackValue(activeLocale, dateFormat);
+    const t = catalogTranslator(catalog);
+    return { locale: activeLocale, catalog, t, dateFormat, ready: true };
+  }, [activeLocale, catalog, timeFormat, dateOrder]);
 
   if (!catalog) return null;
 
@@ -57,6 +76,6 @@ export function useI18n(): I18nContextValue {
 
 /** Shorthand for `useI18n().t`. */
 export function useTranslation() {
-  const { t, locale, catalog, ready } = useI18n();
-  return { t, locale, catalog, ready };
+  const { t, locale, catalog, dateFormat, ready } = useI18n();
+  return { t, locale, catalog, dateFormat, ready };
 }

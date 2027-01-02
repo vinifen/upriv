@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   SUPPORTED_LOCALES,
@@ -12,6 +12,8 @@ import {
   type DataFolderSetupScreen as SetupScreenKind,
   type DataFolderSwitch,
   type LocaleId,
+  dataFolderNoteTexts,
+  stagedDeletesNote,
 } from "@upriv/shared";
 import {
   hereDevice,
@@ -28,6 +30,7 @@ import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { JobProgressBar, Modal, Select, type SelectOption } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
 
@@ -184,11 +187,6 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
   const hasStagedDeletes = stagedDeletes.length > 0;
   const continueBlocked = dataFolderDeleting || (!hasStagedDeletes && list.blocksPrimary);
 
-  const requestContinue = () => {
-    if (busy || continueBlocked || confirmOpen) return;
-    setConfirmOpen(true);
-  };
-
   const commitContinue = () => {
     if (busy || submitLock.current || continueBlocked) return;
     stopSearch();
@@ -246,35 +244,15 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
       titleIcon="folder"
       onClose={() => undefined}
       dismissible={false}
-      panelClassName="max-w-lg"
-      headerActions={
-        <View style={styles.localeSelect}>
-          <Select<LocaleId>
-            value={settings.ui.locale as LocaleId}
-            options={localeOptions}
-            onChange={handleLocaleChange}
-            disabled={busy}
-            size="sm"
-            accessibilityLabel={t("modal.app_settings.field.locale")}
-          />
-        </View>
-      }
+      size="list"
       footer={
         <DataFolderConfirmFooter
           busy={busy}
           blocked={continueBlocked}
           confirmOpen={confirmOpen}
-          notes={hasStagedDeletes ? [] : list.gate.confirmNotes}
-          extraNotes={
-            hasStagedDeletes
-              ? [
-                  stagedDeletes.length === 1
-                    ? t("modal.data_folder.apply_confirm_delete_one")
-                    : t("modal.data_folder.apply_confirm_delete", { count: stagedDeletes.length }),
-                ]
-              : []
-          }
-          onRequestPrimary={requestContinue}
+          notes={hasStagedDeletes ? [] : dataFolderNoteTexts(list.gate, t)}
+          confirmNotes={[stagedDeletesNote(stagedDeletes.length, t)]}
+          onRequestPrimary={hasStagedDeletes ? () => setConfirmOpen(true) : commitContinue}
           onConfirmPrimary={commitContinue}
           onCancelConfirm={() => setConfirmOpen(false)}
           onBusyTimeout={() => {
@@ -288,6 +266,16 @@ export function DataFolderSetupScreen({ setup, onOpened }: DataFolderSetupScreen
       }
     >
       <View style={styles.body}>
+        <View style={styles.localeSelect}>
+          <Select<LocaleId>
+            value={settings.ui.locale as LocaleId}
+            options={localeOptions}
+            onChange={handleLocaleChange}
+            disabled={busy}
+            size="sm"
+            accessibilityLabel={t("modal.app_settings.field.locale")}
+          />
+        </View>
         <SetupBody screen={screen} />
         {kind === "choice_failed" && search?.state === "running" ? (
           <View style={styles.searching}>
@@ -371,5 +359,5 @@ function SetupBody({ screen }: { screen: SetupScreenKind }) {
 const styles = StyleSheet.create({
   body: { gap: spacing.md },
   searching: { gap: spacing.xs },
-  localeSelect: { flexShrink: 0, maxWidth: 256 },
+  localeSelect: { flexDirection: "row", justifyContent: "flex-end" },
 });

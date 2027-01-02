@@ -4293,7 +4293,7 @@ mode = "encrypted"
     #[test]
     #[ignore]
     fn import_cost_report() {
-        use crate::vault::os_import::{ingest_planned, plan_os_path, ChosenName};
+        use crate::vault::os_import::{ingest_planned, plan_os_path};
         let files = std::env::var("UPRIV_IMPORT_REPORT_FILES")
             .ok()
             .and_then(|count| count.parse().ok())
@@ -4324,7 +4324,7 @@ mode = "encrypted"
             for name in names("f", count) {
                 crate::host_fs::write(source.path().join(name), &body).unwrap();
             }
-            let planned = plan_os_path(source.path(), ChosenName::Dropped).unwrap();
+            let planned = plan_os_path(source.path()).unwrap();
             for workers in [1, slots] {
                 for _ in 0..2 {
                     // Its close writes no backup, which the report would not time.

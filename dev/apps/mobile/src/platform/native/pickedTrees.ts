@@ -1,12 +1,19 @@
 import {
   OPERATION_LIMIT_MS,
   isSafContentUri,
+  type ChosenItem,
   type JobProgress,
   type PickedFolderGrants,
 } from "@upriv/shared";
 import { rpcJobStatus } from "@/lib/rpc";
 import { isDeviceTree } from "./deviceTrees";
-import { checkTree, mountTree, safReleaseImportTree, unmountTree } from "./safDataFolder";
+import {
+  checkTree,
+  mountDocument,
+  mountTree,
+  safReleaseImportTree,
+  unmountTree,
+} from "./safDataFolder";
 
 /** How often an ended call asks whether core still runs its job. */
 const SETTLE_POLL_MS = 1_000;
@@ -19,8 +26,10 @@ export interface PickedTreeIo {
   checkTree(treeUri: string): void;
   /** Mount the tree and return the root Rust reaches it at. */
   mountTree(treeUri: string): string;
-  /** False while core holds the tree for queued or running cleanup. */
-  unmountTree(treeUri: string): boolean;
+  /** Mount one picked file and return the root Rust reads it at. */
+  mountDocument(uri: string): string;
+  /** Drop a tree's or a file's mount. False while core holds the tree for queued or running cleanup. */
+  unmountTree(uri: string): boolean;
   /** Drop the access the folder picker took. */
   releaseTree(treeUri: string): void;
   /** A row of this phone names the tree: its mount and grant stay. */
@@ -44,6 +53,17 @@ export interface PickedTrees extends PickedFolderGrants {
    * leave core still at work there, such as removing an export's partial file.
    */
   withPickedFolder<T>(folder: string, job: string, reach: (dir: string) => Promise<T>): Promise<T>;
+  /**
+   * Run `reach` with where core reads each of `items`, in their order: a
+   * picked folder's tree as in {@link withPickedFolder}, and a picked file at
+   * a root of its own, which goes when `job` ends. Nothing is looked at
+   * first: what does not answer is for the job to name.
+   */
+  withPickedItems<T>(
+    items: readonly Pick<ChosenItem, "path" | "kind">[],
+    job: string,
+    reach: (paths: string[]) => Promise<T>,
+  ): Promise<T>;
   /**
    * Unmount and release `folder`'s SAF grant when no hold, active job, or
    * listed device row references it (called after a row data folder is deleted).
@@ -101,7 +121,34 @@ export function createPickedTrees(io: PickedTreeIo): PickedTrees {
     }
   };
 
+  const withPickedItems: PickedTrees["withPickedItems"] = async (items, job, reach) => {
+    const mounted: (() => void)[] = [];
+    try {
+      const paths = items.map(({ path, kind }) => {
+        const uri = path.trim();
+        if (!isSafContentUri(uri)) return uri;
+        if (kind === "file") {
+          const root = io.mountDocument(uri);
+          mounted.push(() => io.unmountTree(uri));
+          return root;
+        }
+        const root = io.mountTree(uri);
+        count(using, uri, 1);
+        mounted.push(() => {
+          count(using, uri, -1);
+          letGoIfUnused(uri);
+        });
+        return root;
+      });
+      return await reach(paths);
+    } finally {
+      if (mounted.length > 0) await untilJobEnds(job);
+      for (const letGo of mounted) letGo();
+    }
+  };
+
   return {
+    withPickedItems,
     hold(folder) {
       const uri = folder.trim();
       if (!isSafContentUri(uri)) return;
@@ -119,18 +166,9 @@ export function createPickedTrees(io: PickedTreeIo): PickedTrees {
       letGoIfUnused(uri);
     },
     async withPickedFolder(folder, job, reach) {
-      const target = folder.trim();
-      if (!isSafContentUri(target)) return reach(target);
-      io.checkTree(target);
-      const root = io.mountTree(target);
-      count(using, target, 1);
-      try {
-        return await reach(root);
-      } finally {
-        await untilJobEnds(job);
-        count(using, target, -1);
-        letGoIfUnused(target);
-      }
+      const path = folder.trim();
+      if (isSafContentUri(path)) io.checkTree(path);
+      return withPickedItems([{ path, kind: "folder" }], job, ([dir]) => reach(dir));
     },
   };
 }
@@ -140,6 +178,7 @@ export const nativePickedTrees = createPickedTrees({
   jobStatus: (job) => rpcJobStatus(job),
   checkTree,
   mountTree,
+  mountDocument,
   unmountTree,
   releaseTree: (treeUri) => safReleaseImportTree(treeUri),
   isListed: isDeviceTree,

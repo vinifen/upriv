@@ -6,7 +6,7 @@ Locking the vault can write a new backup here. Upriv then deletes the oldest one
 
 ## To keep a backup
 
-- In Upriv, open the vault's **Backups** and choose **Save** on it, or give it a name. Either one moves it to `saves/`, the folder beside this one.
+- In Upriv, open the vault's **Backups** and choose **Pin** on it, or give it a name. Either one moves it to `saves/`, the folder beside this one.
 - Or move the file into `saves/` yourself.
 
 Upriv never deletes a backup in `saves/` by itself.

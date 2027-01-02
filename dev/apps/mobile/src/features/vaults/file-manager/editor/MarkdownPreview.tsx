@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { VaultLinkContext } from "../workspace/VaultLinkContext";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   activeOutlineIndex,
   MARKDOWN_COPY_DOUBLE_TAP_MS,
@@ -27,6 +27,7 @@ import {
   type PreviewTextNode,
 } from "@upriv/shared";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha } from "@/theme/tokens";
@@ -595,8 +596,13 @@ function CodeBlock({
   const copyTint = copied ? colors.vaultStatusOpen : colors.onSurfaceVariant;
   const label = copied ? actions.copiedLabel : actions.copyLabel;
   const eyeLabel = hidden ? actions.secretLabels.show : actions.secretLabels.hide;
+  const copyOnDoubleTap = () => actions.copyOnDoubleTap(copyKey, text);
   return (
-    <View
+    // The whole block takes the double tap, its label too. The text keeps a
+    // handler of its own because selectable text holds its touches.
+    <Pressable
+      accessible={false}
+      onPress={copyOnDoubleTap}
       style={[
         styles.fence,
         {
@@ -620,7 +626,7 @@ function CodeBlock({
       <Text
         selectable={!hidden}
         accessibilityLabel={hidden ? actions.secretLabels.hidden : undefined}
-        onPress={() => actions.copyOnDoubleTap(copyKey, text)}
+        onPress={copyOnDoubleTap}
         style={[
           styles.fenceText,
           secret ? styles.fenceTextSecret : null,
@@ -653,7 +659,7 @@ function CodeBlock({
           </Pressable>
         ) : null}
       </View>
-    </View>
+    </Pressable>
   );
 }
 

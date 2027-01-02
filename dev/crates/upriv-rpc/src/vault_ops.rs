@@ -7,18 +7,18 @@ use serde_json::{json, Value};
 use upriv_core::host_fs::{path_text, HostFsQuery};
 use upriv_core::settings::vault_settings::VaultDeletingSection;
 use upriv_core::{
-    abort_import_vault, backup_listing, close_all_vaults, close_all_vaults_now, delete_backups,
+    abort_import_vault, back_up_now, close_all_vaults, close_all_vaults_now, delete_backups,
     delete_vault, export_backups, export_logical_seven_zip, export_plain_zip, export_store_zip,
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list,
     fs_move, fs_os_path, fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename,
     fs_search, fs_stat, fs_tree_revision, fs_truncate, fs_unclaimed_delete, fs_unclaimed_list,
     fs_unclaimed_put_back, fs_write_file, import_into_vault, import_logical_files_zip_path,
-    import_logical_os_path, import_logical_seven_zip_path, import_room, import_store,
-    probe_import_folder, probe_import_zip, probe_logical_seven_zip_path, save_backup,
-    save_backup_now, seven_zip_export_available, sweep_unfinished, vault_list_item, ArchiveAnswers,
-    BlockedItems, ChosenItem, DataFolder, DeleteMode, ExportInclude, FsDeleted, ImportExtras,
-    ImportNote, ImportProbe, ImportedVault, KdfCost, OsFolder, PreviewKind, StoreExportInclude,
-    UprivError, VaultSettings,
+    import_logical_os_path, import_logical_seven_zip_path, import_room, import_store, pin_backup,
+    probe_import_folder, probe_import_zip, probe_logical_seven_zip_path,
+    seven_zip_export_available, sweep_unfinished, vault_list_item, ArchiveAnswers, BlockedItems,
+    ChosenItem, DataFolder, DeleteMode, ExportInclude, FsDeleted, ImportExtras, ImportNote,
+    ImportProbe, ImportedVault, KdfCost, OsFolder, PreviewKind, StoreExportInclude, UprivError,
+    VaultSettings,
 };
 
 use super::secret::{secret_bytes, SecretString};
@@ -297,7 +297,7 @@ struct VaultExportParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BackupWriteParams {
     id: String,
-    /// Names this save for `job_status` and `job_stop`.
+    /// Names this backup for `job_status` and `job_stop`.
     job: String,
 }
 
@@ -409,9 +409,13 @@ enum VaultImportProbeParams {
 /// The path of what was chosen, as the picker gave it: a name may end in a space.
 fn chosen_path(path: &str) -> Result<&str, RpcResponse> {
     if path.trim().is_empty() {
-        return Err(err("invalid_request", "source path is required".into()));
+        return Err(source_required());
     }
     Ok(path)
+}
+
+fn source_required() -> RpcResponse {
+    err("invalid_request", "source path is required".into())
 }
 
 /// What the person said about the items that cannot be imported (`leaveOut`).
@@ -1410,16 +1414,23 @@ pub(super) fn import_room_rpc(params: Value) -> RpcResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImportItemParam {
+    /// The chosen file or folder.
+    path: String,
+    /// The name it lands under when `path` does not end in it: a phone's
+    /// picked folder or file, mounted at `/upriv-saf-tree/<key>`, sends its
+    /// picker's name. Left out, the path's own name is used.
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultImportIntoParams {
     id: String,
     password: SecretString,
-    /// The chosen file or folder.
-    source: String,
-    /// The name it lands under when `source` does not end in it: a phone's
-    /// picked folder, mounted at `/upriv-saf-tree/<key>`, sends its picker's
-    /// name. Left out, the path's own name is used.
-    #[serde(default)]
-    name: Option<String>,
+    /// The chosen files and folders, in the order they were chosen.
+    items: Vec<ImportItemParam>,
     /// The person chose to import without the items that cannot be imported.
     #[serde(default)]
     leave_out: bool,
@@ -1429,10 +1440,26 @@ struct VaultImportIntoParams {
     job: String,
 }
 
-/// Import a chosen file or folder into a closed vault. Answers where it
-/// landed, the files that went in, those left out (counted, or named as
-/// `unreadable`), `stopped`, the open's `storageReset`, and the close as
-/// `vault_close` answers it (`close`).
+/// Everything that was chosen, as core takes it: at least one file or folder.
+fn chosen_items(items: &[ImportItemParam]) -> Result<Vec<ChosenItem<'_>>, RpcResponse> {
+    if items.is_empty() {
+        return Err(source_required());
+    }
+    items
+        .iter()
+        .map(|item| {
+            Ok(ChosenItem {
+                path: Path::new(chosen_path(&item.path)?),
+                name: item.name.as_deref(),
+            })
+        })
+        .collect()
+}
+
+/// Import the chosen files and folders into a closed vault. Answers the
+/// `names` they landed under, the files that went in, those left out (counted,
+/// or named as `unreadable`), `stopped`, the open's `storageReset`, and the
+/// close as `vault_close` answers it (`close`).
 pub(super) fn vault_import_into(params: Value) -> RpcResponse {
     let parsed: VaultImportIntoParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -1441,30 +1468,26 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
-    let source = match chosen_path(&parsed.source) {
-        Ok(path) => path,
+    let chosen = match chosen_items(&parsed.items) {
+        Ok(chosen) => chosen,
         Err(response) => return response,
     };
     let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let chosen = ChosenItem {
-        path: Path::new(source),
-        name: parsed.name.as_deref(),
-    };
     match import_into_vault(
         &root,
         &parsed.id,
         parsed.password.as_bytes(),
-        chosen,
+        &chosen,
         blocked_items(parsed.leave_out),
         parsed.backup,
         &parsed.job,
     ) {
         Ok(imported) => {
             let mut answer = json!({
-                "name": imported.name,
+                "names": imported.names,
                 "imported": imported.imported,
                 "leftOut": imported.left_out,
                 "renamed": imported.renamed,
@@ -1572,23 +1595,8 @@ pub(super) fn vault_unfinished_sweep(_params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn backup_list(params: Value) -> RpcResponse {
-    let parsed: VaultIdParams = match serde_json::from_value(params) {
-        Ok(v) => v,
-        Err(error) => return err("invalid_request", error.to_string()),
-    };
-    let root = match require_data_folder() {
-        Ok(root) => root,
-        Err(response) => return response,
-    };
-    match backup_listing(&root, parsed.id.trim()) {
-        Ok(listing) => ok(serde_json::to_value(listing).unwrap_or(json!(null))),
-        Err(error) => map_core_err(error),
-    }
-}
-
 /// Zip the closed vault into `saves/` where its backups go, now. Returns the
-/// new save, the folder it went to when that changed, or `job_stopped` when
+/// new backup, the folder it went to when that changed, or `job_stopped` when
 /// `job_stop` stopped it first.
 pub(super) fn backup_write(params: Value) -> RpcResponse {
     let parsed: BackupWriteParams = match serde_json::from_value(params) {
@@ -1599,11 +1607,11 @@ pub(super) fn backup_write(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match save_backup_now(&root, parsed.id.trim(), &parsed.job) {
-        Ok(saved) => ok(json!({
-            "backup": saved.entry,
-            "switched": saved.switched,
-            "outsideBackups": saved.outside_backups,
+    match back_up_now(&root, parsed.id.trim(), &parsed.job) {
+        Ok(written) => ok(json!({
+            "backup": written.entry,
+            "switched": written.switched,
+            "outsideBackups": written.outside_backups,
         })),
         Err(error) => map_core_err(error),
     }
@@ -1666,27 +1674,13 @@ pub(super) fn backup_preview(params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn backup_destinations(params: Value) -> RpcResponse {
-    let parsed: VaultIdParams = match serde_json::from_value(params) {
-        Ok(v) => v,
-        Err(error) => return err("invalid_request", error.to_string()),
-    };
-    let root = match require_data_folder() {
-        Ok(root) => root,
-        Err(response) => return response,
-    };
-    match upriv_core::backup_destinations(&root, parsed.id.trim()) {
-        Ok(destinations) => ok(json!(destinations)),
-        Err(error) => map_core_err(error),
-    }
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BackupMoveParams {
     id: String,
     keys: Vec<String>,
-    dest_dir: String,
+    /// The folder of this device's lists it goes to, by its key.
+    folder: String,
     job: String,
 }
 
@@ -1706,7 +1700,7 @@ pub(super) fn backup_move(params: Value) -> RpcResponse {
         &root,
         parsed.id.trim(),
         &parsed.keys,
-        std::path::Path::new(&parsed.dest_dir),
+        parsed.folder.trim(),
         &parsed.job,
     ) {
         Ok(()) => ok(json!(null)),
@@ -1744,7 +1738,7 @@ pub(super) fn backup_follow_rename(params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn backup_save(params: Value) -> RpcResponse {
+pub(super) fn backup_pin(params: Value) -> RpcResponse {
     let parsed: BackupKeyParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
@@ -1753,7 +1747,7 @@ pub(super) fn backup_save(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match save_backup(&root, parsed.id.trim(), parsed.key.trim()) {
+    match pin_backup(&root, parsed.id.trim(), parsed.key.trim()) {
         Ok(()) => ok(json!(null)),
         Err(error) => map_core_err(error),
     }

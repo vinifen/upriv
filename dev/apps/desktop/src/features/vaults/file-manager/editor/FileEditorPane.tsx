@@ -42,7 +42,7 @@ import {
   useValueAfterPaint,
   useWriteInNewFile,
 } from "@upriv/shared/react";
-import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
+import { Button, ContentSkeleton, ElapsedTime, JobStopButton } from "@/components/ui";
 import { allowFileManagerDrop, beginOsFileImport } from "../lib/osFileDrop";
 import { osFileImportParentPath } from "../lib/osFileImportTarget";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
@@ -869,9 +869,16 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
   }
 
   if (!isFileContentReady(activeTabPath)) {
-    return fileNotice(
-      t("modal.file_manager.viewer.loading_kicker"),
-      t("modal.file_manager.viewer.loading_body", { name: fileName }),
+    return (
+      <ViewerDropZone fm={fm}>
+        <EditorPathBar vaultName={vaultName} path={activeTabPath} />
+        <div className="min-h-0 flex-1 overflow-hidden bg-surface-container-high px-6 py-4">
+          <ContentSkeleton
+            key={activeTabPath}
+            label={t("modal.file_manager.viewer.loading", { name: fileName })}
+          />
+        </div>
+      </ViewerDropZone>
     );
   }
 

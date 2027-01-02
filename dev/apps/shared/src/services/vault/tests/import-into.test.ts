@@ -11,7 +11,7 @@ function t(key: I18nKey, params?: I18nParams): string {
 describe("parseImportedInto", () => {
   it("reads where it landed, what came in, what was left out, and its close", () => {
     const result = parseImportedInto({
-      name: "Photos_2",
+      names: ["Photos_2"],
       imported: 12,
       leftOut: 1,
       unreadable: { count: 2, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
@@ -20,7 +20,7 @@ describe("parseImportedInto", () => {
       close: { backupFailed: true, backupFailure: "disk_full" },
     });
     expect(result).toMatchObject({
-      name: "Photos_2",
+      names: ["Photos_2"],
       imported: 12,
       leftOut: 1,
       unreadable: { count: 2, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
@@ -31,8 +31,8 @@ describe("parseImportedInto", () => {
   });
 
   it("reads anything missing or odd as nothing to report", () => {
-    expect(parseImportedInto({ name: 3, imported: -4, storageReset: "maybe" })).toMatchObject({
-      name: "",
+    expect(parseImportedInto({ names: [3], imported: -4, storageReset: "maybe" })).toMatchObject({
+      names: [],
       imported: 0,
       leftOut: 0,
       unreadable: { count: 0, items: [] },
@@ -45,7 +45,7 @@ describe("parseImportedInto", () => {
 });
 
 describe("importedIntoText", () => {
-  const whole = parseImportedInto({ name: "Photos", imported: 3 });
+  const whole = parseImportedInto({ names: ["Photos"], imported: 3 });
 
   it("names where it landed and how many files came in", () => {
     expect(importedIntoText(whole, "Notes", t)).toBe(
@@ -56,9 +56,23 @@ describe("importedIntoText", () => {
     );
   });
 
+  it("counts the items when several were chosen, and says when nothing got in", () => {
+    const several = { ...whole, names: ["Photos", "a.pdf"] };
+    expect(importedIntoText(several, "Notes", t)).toBe(
+      'toast.import_into_done_items{"name":"Notes","items":"2","count":"3"}',
+    );
+    expect(importedIntoText({ ...several, imported: 1 }, "Notes", t)).toBe(
+      'toast.import_into_done_items_one{"name":"Notes","items":"2"}',
+    );
+    const nothing = parseImportedInto({ names: [], unreadable: { count: 2, items: [] } });
+    expect(importedIntoText(nothing, "Notes", t)).toBe(
+      'toast.import_into_done_nothing{"name":"Notes"} toast.import_into_left_out{"count":"2"}',
+    );
+  });
+
   it("counts every item left out, the walk's and the copy's", () => {
     const leftOut = parseImportedInto({
-      name: "Photos",
+      names: ["Photos"],
       imported: 3,
       leftOut: 1,
       unreadable: { count: 2, items: [] },
@@ -69,22 +83,25 @@ describe("importedIntoText", () => {
   });
 
   it("ends with how many names core made portable", () => {
-    const renamed = parseImportedInto({ name: "Photos", imported: 3, leftOut: 1, renamed: 2 });
+    const renamed = parseImportedInto({ names: ["Photos"], imported: 3, leftOut: 1, renamed: 2 });
     expect(renamed.renamed).toBe(2);
     expect(importedIntoText(renamed, "Notes", t)).toBe(
       'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"} toast.import_into_left_out_one toast.import_renamed{"count":"2"}',
     );
     expect(parseImportedInto({ renamed: "2" }).renamed).toBe(0);
-    const changed = parseImportedInto({ name: "Photos", imported: 3, changed: 2 });
+    const changed = parseImportedInto({ names: ["Photos"], imported: 3, changed: 2 });
     expect(importedIntoText(changed, "Notes", t)).toBe(
       'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"} toast.import_changed{"count":"2"}',
     );
   });
 
   it("says a stop kept what got in, or that nothing did", () => {
-    const stopped = parseImportedInto({ name: "Photos", imported: 2, stopped: true });
+    const stopped = parseImportedInto({ names: ["Photos"], imported: 2, stopped: true });
     expect(importedIntoText(stopped, "Notes", t)).toBe(
-      'toast.import_into_stopped{"name":"Notes","landed":"Photos"}',
+      'toast.import_into_stopped{"name":"Notes","count":"2"}',
+    );
+    expect(importedIntoText({ ...stopped, imported: 1 }, "Notes", t)).toBe(
+      'toast.import_into_stopped_one{"name":"Notes"}',
     );
     expect(importedIntoText({ ...stopped, imported: 0 }, "Notes", t)).toBe(
       'toast.import_into_stopped_nothing{"name":"Notes"}',
@@ -93,7 +110,7 @@ describe("importedIntoText", () => {
 
   it("counts the files a stop kept out and those it failed to read", () => {
     const stopped = parseImportedInto({
-      name: "Photos",
+      names: ["Photos"],
       imported: 2,
       stopped: true,
       notReached: 6,
@@ -101,13 +118,13 @@ describe("importedIntoText", () => {
     });
     expect(stopped.notReached).toBe(6);
     expect(importedIntoText(stopped, "Notes", t)).toBe(
-      'toast.import_into_stopped{"name":"Notes","landed":"Photos"} toast.import_not_in{"count":"7"}',
+      'toast.import_into_stopped{"name":"Notes","count":"2"} toast.import_not_in{"count":"7"}',
     );
   });
 
   it("adds what its close and its unlock add", () => {
     const failed = parseImportedInto({
-      name: "Photos",
+      names: ["Photos"],
       imported: 3,
       storageReset: "unsaved",
       close: { backupFailed: true, backupFailure: "permission" },
@@ -117,7 +134,7 @@ describe("importedIntoText", () => {
     expect(text).toContain("toast.import_into_storage_reset.unsaved");
 
     const kept = parseImportedInto({
-      name: "Photos",
+      names: ["Photos"],
       imported: 3,
       close: { backupFailed: false, backupKept: 1 },
     });
@@ -126,7 +143,7 @@ describe("importedIntoText", () => {
     );
 
     const elsewhere = parseImportedInto({
-      name: "Photos",
+      names: ["Photos"],
       imported: 3,
       close: {
         backupSwitched: {

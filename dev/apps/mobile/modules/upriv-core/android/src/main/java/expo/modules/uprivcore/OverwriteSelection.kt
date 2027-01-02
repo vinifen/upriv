@@ -64,6 +64,18 @@ internal class OverwriteSelection(private val context: Context, private val uri:
   private val id = if (tree) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
   private val resolver = context.contentResolver
 
+  /**
+   * Whether a file this selection renames can still be reached. Android 9's
+   * provider renames it and then throws. Android 12 to 15 take the grant of a
+   * file picked on its own away during the rename, and a picked folder's covers
+   * the new name.
+   */
+  private val reachesRenamed = when (Build.VERSION.SDK_INT) {
+    in 0..Build.VERSION_CODES.P -> false
+    in Build.VERSION_CODES.S..Build.VERSION_CODES.VANILLA_ICE_CREAM -> tree
+    else -> true
+  }
+
   /** The top of a storage (`1A2B-3C4D:`) has no name of its own, so its storage's stands for it. */
   private val name =
     if (isTop(id)) id.dropLast(1) else id.substringAfter(':').substringAfterLast('/')
@@ -140,9 +152,9 @@ internal class OverwriteSelection(private val context: Context, private val uri:
 
   /** Claim the verified document under an unpredictable sibling name.
    * Only the claimed regular file can be deleted. The original name can
-   * be reused while the operation runs, so never delete through it, except on
-   * Android 9: its provider renames the file and then throws, with no grant on
-   * the new name, so there the file goes right after it is checked. */
+   * be reused while the operation runs, so never delete through it, except
+   * where the new name is out of reach ([reachesRenamed]): there the file goes
+   * right after it is checked. */
   private fun removeFile(document: Uri, current: String, fd: Int, reply: JSONObject) {
     val expected = ParcelFileDescriptor.fromFd(fd).use { Os.fstat(it.fileDescriptor) }
     fun matches(candidate: Uri): Boolean {
@@ -153,7 +165,7 @@ internal class OverwriteSelection(private val context: Context, private val uri:
         actual.st_size == expected.st_size && actual.st_mtime == expected.st_mtime
     }
     check(matches(document))
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+    if (!reachesRenamed) {
       reply.put("removed", DocumentsContract.deleteDocument(resolver, document))
       return
     }

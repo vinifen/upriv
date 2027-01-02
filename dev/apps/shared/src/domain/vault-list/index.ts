@@ -28,10 +28,12 @@ export type { VaultRowChrome } from "./rowChrome";
 export {
   VAULT_ROW_COMFORTABLE_MIN_PX,
   VAULT_ROW_DENSITY,
+  VAULT_ROW_MIN_PADDING_Y,
   vaultBlocksColumnCount,
   vaultBlocksGroupColumnSpan,
   vaultBlocksGroupInnerColumns,
   vaultRowChrome,
+  vaultRowHeight,
 } from "./rowChrome";
 export type { RowPress, RowPressInput, VaultRowButtonRole, VaultRowClick } from "./rowArming";
 export {

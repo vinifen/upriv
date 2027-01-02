@@ -228,7 +228,7 @@ fn follow_waiting(
 ) -> Vec<WaitingFolder> {
     // A drive with another letter, or a folder another device renamed, is
     // settled in the record first.
-    let Ok(Some(saved)) = load_persistence_following(vault_dir) else {
+    let Ok(Some(saved)) = load_persistence_following(vault_dir, None) else {
         return still_waiting(vault_dir, vault_id);
     };
     let mut waiting = Vec::new();
@@ -323,9 +323,9 @@ impl Follow<'_> {
             MovedBackups::whole(&from, &to)?
         } else {
             let recorded = there.recorded.into_iter();
-            let recorded = recorded.map(|(saved, name, at)| (saved, name, Some(at)));
+            let recorded = recorded.map(|(pinned, name, at)| (pinned, name, Some(at)));
             let others = there.others.into_iter().filter(|_| take_others);
-            let zips = recorded.chain(others.map(|(saved, name)| (saved, name, None)));
+            let zips = recorded.chain(others.map(|(pinned, name)| (pinned, name, None)));
             self.move_zips(&from, &to, zips.collect())?
         };
         if let Err(error) = self.record(&refs, &moved) {
@@ -469,15 +469,15 @@ impl Follow<'_> {
         let mut went = Vec::with_capacity(zips.len());
         let gone = zips
             .into_iter()
-            .try_for_each(|(saved, was, written_at)| {
+            .try_for_each(|(pinned, was, written_at)| {
                 self.ensure_running()?;
-                let into = make_zips_dir(to, saved)?;
-                let src = zips_dir(from, saved).join(&was);
+                let into = make_zips_dir(to, pinned)?;
+                let src = zips_dir(from, pinned).join(&was);
                 let (vault, id) = (self.vault_dir, self.vault_id);
                 let now = rename_to_free(&mut renames, vault, id, &src, to, &into, &was)?;
                 renames.names_changed_below(upriv_folder_of(to), &into);
                 went.push(MovedZip {
-                    saved,
+                    pinned,
                     was: was.into(),
                     now: now.into(),
                     written_at,
@@ -531,7 +531,7 @@ enum Went {
 /// A file that went from `saves/` or `rotating/` of one folder to the same
 /// place in the other.
 struct MovedZip {
-    saved: bool,
+    pinned: bool,
     was: OsString,
     now: OsString,
     /// Of a zip on record in a folder that waited: when it was written.
@@ -565,9 +565,9 @@ impl MovedBackups {
             .targets
             .iter()
             .filter_map(|zip| Some((zip.parent() == Some(saves.as_path()), zip.file_name()?)))
-            .try_for_each(|(saved, file)| {
+            .try_for_each(|(pinned, file)| {
                 let zip = MovedZip {
-                    saved,
+                    pinned,
                     was: file.to_os_string(),
                     now: file.to_os_string(),
                     written_at: None,
@@ -662,11 +662,11 @@ impl MovedZip {
         name: &OsStr,
         renames: &mut Renames,
     ) -> Result<()> {
-        let into = make_zips_dir(to, self.saved)?;
+        let into = make_zips_dir(to, self.pinned)?;
         renames.name_changed(to);
         renames.name_changed(&into);
         renames
-            .rename(&zips_dir(from, self.saved).join(file), &into.join(name))
+            .rename(&zips_dir(from, self.pinned).join(file), &into.join(name))
             .map_err(refused)
     }
 }

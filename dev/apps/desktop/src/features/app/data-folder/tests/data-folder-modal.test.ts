@@ -52,7 +52,9 @@ vi.mock("@/lib/appVersion", () => ({
 vi.mock("../../settings/AppSettingsContext", () => ({
   useAppSettingsContext: () => ({ settings: createDefaultAppSettings(), adoptDataFolder }),
 }));
-vi.mock("@/platform/services", () => {
+vi.mock("@/platform/services", async () => {
+  const { backupServiceStub } = await import("@/lib/tests/backupStubs");
+  const backups = backupServiceStub();
   // One object each, as the real provider gives: effects keyed on them run once.
   const service = {
     pickFolder: (initial: string | null, title: string) => pickFolder(initial, title),
@@ -83,7 +85,7 @@ vi.mock("@/platform/services", () => {
   };
   const device = { info: async () => ({ id: HERE, system: "linux" }) };
   return {
-    useBackupService: () => ({}),
+    useBackupService: () => backups,
     useDataFolderService: () => service,
     useJobService: () => jobs,
     useDeviceService: () => device,
@@ -786,9 +788,7 @@ describe("DataFolderModal apply", () => {
     fireEvent.click(row);
     expect(screen.getByText("folder_list.badge.unsaved")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "action.close" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "modal.vault_settings.discard_confirm_action" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "modal.unsaved.discard" }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(apply).not.toHaveBeenCalled();
     expect(adoptDataFolder).not.toHaveBeenCalled();

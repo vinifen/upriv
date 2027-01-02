@@ -134,9 +134,9 @@ mod tests {
     use crate::store::{open_store, FileProblem, CHUNK_SIZE};
     use crate::test_support::{data_folder_with, quiet_settings, test_job_id, FAST_KDF};
     use crate::vault::{
-        close_vault, create_vault, export_plain_zip, export_store_zip, fs_problems, fs_read_file,
-        fs_read_range, fs_write_file, import_store, load_vault_persistence, open_vault,
-        save_backup_now, update_blobs, Checks, ExportInclude, StoreExportInclude,
+        back_up_now, close_vault, create_vault, export_plain_zip, export_store_zip, fs_problems,
+        fs_read_file, fs_read_range, fs_write_file, import_store, load_vault_persistence,
+        open_vault, update_blobs, Checks, ExportInclude, StoreExportInclude,
     };
 
     const PASSWORD: &[u8] = b"pass-word-ok";
@@ -226,7 +226,7 @@ mod tests {
                 .changed_blobs
         };
 
-        save_backup_now(&root, id, &test_job_id()).unwrap();
+        back_up_now(&root, id, &test_job_id()).unwrap();
         let blob_id = crate::store::blob_file_id(&blob).unwrap();
         assert_eq!(changed(), [blob_id]);
         let out = tempfile::tempdir().unwrap();
@@ -348,7 +348,7 @@ mod tests {
     fn a_vault_copied_from_a_bad_sector_loses_only_the_chunk_on_it() {
         let (_tmp, root, blob, second) = vault_with_a_wide_file("notes");
         let blob_id = crate::store::blob_file_id(&blob).unwrap();
-        let saved = save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        let saved = back_up_now(&root, "notes", &test_job_id()).unwrap();
         let backup = saved.entry.path;
         let out = tempfile::tempdir().unwrap();
         let include = StoreExportInclude::default();

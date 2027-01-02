@@ -1,9 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
+import { Animated, Easing, Pressable, StyleSheet, type TextInput, View } from "react-native";
 import { AppTextInput } from "@/components/ui/AppTextInput";
 import { normalizeVaultListSearch } from "@upriv/shared";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { CONTROL_HEIGHT_MD, CONTROL_WIDTH_CHROME, radii } from "@/theme/tokens";

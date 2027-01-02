@@ -3,5 +3,6 @@ export {
   NO_DEADLINE_MS,
   OPENING_GIVE_UP_AFTER_MS,
   OPERATION_LIMIT_MS,
+  SKELETON_APPEAR_DELAY_MS,
   formatElapsed,
 } from "./limits";

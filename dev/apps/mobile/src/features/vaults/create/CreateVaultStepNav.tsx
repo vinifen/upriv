@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   CREATE_VAULT_STEPS,
   type CreateVaultStepId,
   type CreateVaultStepStatus,
 } from "@upriv/shared";
+import { Text } from "@/components/ui/Text";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";

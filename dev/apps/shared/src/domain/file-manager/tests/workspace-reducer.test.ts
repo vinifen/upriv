@@ -374,6 +374,39 @@ describe("vaultWorkspaceReducer", () => {
     expect(state.expandedPaths).not.toContain("/docs/sub");
   });
 
+  it("deselect_paths takes a folder and what is under it out of the selection alone", () => {
+    let state = createDefaultWorkspaceState();
+    for (const path of ["/docs/a.md", "/notes.md"]) {
+      state = vaultWorkspaceReducer(state, { type: "open_file", path });
+    }
+    state = vaultWorkspaceReducer(state, {
+      type: "select_paths",
+      paths: ["/docs", "/docs/a.md", "/notes.md"],
+      focus: "/docs",
+      additive: false,
+    });
+    state = vaultWorkspaceReducer(state, { type: "deselect_paths", paths: ["/docs"] });
+    expect(state.selectedPaths).toEqual(["/notes.md"]);
+    expect(state.selectedPath).toBeNull();
+    expect(state.openTabs).toEqual(["/docs/a.md", "/notes.md"]);
+  });
+
+  it("select_shown_file selects the open file alone, or the focused row with no tab", () => {
+    let state = vaultWorkspaceReducer(createDefaultWorkspaceState(), {
+      type: "select_paths",
+      paths: ["/docs", "/notes.md"],
+      focus: "/docs",
+      additive: false,
+    });
+    state = vaultWorkspaceReducer(state, { type: "select_shown_file" });
+    expect(state.selectedPaths).toEqual(["/docs"]);
+
+    state = vaultWorkspaceReducer(state, { type: "open_file", path: "/notes.md" });
+    state = vaultWorkspaceReducer(state, { type: "toggle_selected", path: "/docs" });
+    state = vaultWorkspaceReducer(state, { type: "select_shown_file" });
+    expect(state.selectedPaths).toEqual(["/notes.md"]);
+  });
+
   it("reorders open tabs by drag fromPath → toPath index", () => {
     let state = createDefaultWorkspaceState();
     for (const path of ["/a.md", "/b.md", "/c.md"]) {

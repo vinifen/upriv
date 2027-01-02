@@ -1,26 +1,36 @@
 export type {
   BackupDeleteOutcome,
-  BackupDestination,
+  BackupFolder,
+  BackupFolderInUse,
+  BackupFolderListing,
+  BackupFolderRead,
+  BackupFolders,
   BackupNameRoom,
-  BackupSectionKind,
   BackupsInFolder,
   VaultBackupDeleting,
   VaultBackupEntry,
   VaultBackupExported,
-  VaultBackupListing,
-  VaultBackupSection,
   VaultBackupWritten,
 } from "./types";
+export { DEFAULT_BACKUP_FOLDER } from "./types";
 export {
   parseBackupDeleteOutcome,
-  parseBackupDestinations,
   parseBackupEntry,
   parseBackupExported,
-  parseBackupListing,
+  parseBackupFolderInUse,
+  parseBackupFolderListing,
+  parseBackupFolders,
   parseBackupWritten,
   parseBackupsFollowed,
 } from "./parse";
-export { backupDestinationLabels, backupMoveDestinations, backupsMovedInto } from "./destinations";
+export {
+  answeredBackupFolder,
+  backupFolderTitles,
+  backupFoldersToAsk,
+  backupKeyFolder,
+  backupMoveFolders,
+  backupsMovedInto,
+} from "./folders";
 export {
   backupListSections,
   backupSectionSelection,
@@ -30,13 +40,7 @@ export {
   type BackupSectionSelection,
   type BackupTierGroup,
 } from "./sections";
-export {
-  backupExportFilename,
-  backupExportRowKey,
-  backupNameMaxChars,
-  fitBackupName,
-  formatBackupDate,
-} from "./format";
+export { backupExportFilename, backupNameMaxChars, backupPanelRow, fitBackupName } from "./format";
 export { backupExportedToast } from "./exportedToast";
 export { backupsFollowLaterText } from "./followLater";
 export { backupDeleteConfirmPhrase, matchesBackupDeleteConfirmation } from "./deleteConfirm";
@@ -45,4 +49,4 @@ export {
   BACKUP_MOVE_PROGRESS_COPY,
   BACKUP_WRITE_PROGRESS_COPY,
 } from "./progress";
-export { backupSavedToast, vaultCanSaveBackupNow } from "./saveNow";
+export { backedUpToast, vaultCanBackUpNow } from "./backUpNow";

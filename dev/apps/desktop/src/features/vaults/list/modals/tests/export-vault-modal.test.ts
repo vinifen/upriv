@@ -1,14 +1,16 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  type BackupService,
   ROW_ARM_CONFIRM_AFTER_MS,
   type VaultExportRequest,
   type VaultExportRun,
   type VaultListItem,
   type WindowFailure,
 } from "@upriv/shared";
+import { backupPreviewRow } from "@/lib/tests/backupStubs";
 import { pressStop } from "@/lib/tests/pressStop";
 import { useVaultExportFolders } from "../../hooks/useVaultExportFolders";
 import { ExportVaultModal } from "../ExportVaultModal";
@@ -18,7 +20,7 @@ const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<stri
 // The same service objects on every render, as the app's context gives them.
 const services = vi.hoisted(() => ({
   dataFolder: {} as { pickFolder?: unknown },
-  backups: {} as { preview?: () => Promise<unknown> },
+  backups: { preview: vi.fn<BackupService["preview"]>() },
   vault: {
     getSettings: async () => null,
     exportCapabilities: async () => ({ sevenZip: true }),
@@ -189,12 +191,19 @@ beforeAll(() => {
     ({ top: 100, left: 100, right: 200, bottom: 130, width: 100, height: 30 }) as DOMRect;
 });
 
+beforeEach(() => void services.backups.preview.mockResolvedValue([backupPreviewRow()]));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   pickFolder.mockReset();
-  delete services.backups.preview;
 });
+
+/** Opens the .zip's More options, and waits for what each choice of backups takes. */
+async function openBackups() {
+  openMore(ZIP_TITLE);
+  await screen.findAllByText(/backup\.scope\.summary/);
+}
 
 describe("ExportVaultModal", () => {
   it("asks for the .zip folder before Export, and exports into it", async () => {
@@ -218,7 +227,7 @@ describe("ExportVaultModal", () => {
   it("takes the .zip's backups along only when its switch is on, off by default", async () => {
     const onConfirm = show();
     await capabilitiesLoaded();
-    openMore(ZIP_TITLE);
+    await openBackups();
     const none = within(card(ZIP_TITLE)).getByDisplayValue("none") as HTMLInputElement;
     expect(none.checked).toBe(true);
 
@@ -237,7 +246,7 @@ describe("ExportVaultModal", () => {
   it("includes other folders only after opting in", async () => {
     const onConfirm = show();
     await capabilitiesLoaded();
-    openMore(ZIP_TITLE);
+    await openBackups();
     fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
     fireEvent.click(screen.getByText("backup.scope.active"));
     fireEvent.click(screen.getByText("backup.scope.all"));
@@ -887,7 +896,7 @@ describe("ExportVaultModal", () => {
     show();
     await capabilitiesLoaded();
     expect(moreButton(ZIP_TITLE).textContent).toContain("backup.scope.none");
-    openMore(ZIP_TITLE);
+    await openBackups();
     fireEvent.click(within(card(ZIP_TITLE)).getByText("backup.scope.all"));
     openMore(ZIP_TITLE);
     expect(moreButton(ZIP_TITLE).getAttribute("aria-expanded")).toBe("false");
@@ -895,9 +904,7 @@ describe("ExportVaultModal", () => {
   });
 
   it("holds More options open while the chosen backups cannot be exported", async () => {
-    services.backups.preview = async () => {
-      throw new Error("away");
-    };
+    services.backups.preview.mockRejectedValue(new Error("away"));
     show();
     await capabilitiesLoaded();
     fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });

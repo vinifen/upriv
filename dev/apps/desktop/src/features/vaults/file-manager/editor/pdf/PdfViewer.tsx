@@ -159,7 +159,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
           >
             <span className="h-6 w-6 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
             <p className="text-sm text-on-surface-variant">
-              {t("modal.file_manager.pdf.loading", { name: props.name })}
+              {t("modal.file_manager.viewer.loading", { name: props.name })}
             </p>
           </div>
         ) : null}

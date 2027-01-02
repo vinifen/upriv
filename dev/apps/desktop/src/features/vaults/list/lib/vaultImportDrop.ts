@@ -1,4 +1,8 @@
-import { isAbsoluteOsFilesystemPath, type CreateVaultImportShape } from "@upriv/shared";
+import {
+  isAbsoluteOsFilesystemPath,
+  type ChosenKind,
+  type CreateVaultImportShape,
+} from "@upriv/shared";
 import {
   droppedOsRootPaths,
   type OsDropSnapshot,
@@ -17,15 +21,26 @@ function fileNameFromOsPath(osPath: string): string {
   return name.trim();
 }
 
-async function shapeOfDroppedPath(absolutePath: string): Promise<CreateVaultImportShape> {
+async function kindOfDroppedPath(absolutePath: string): Promise<ChosenKind> {
   const api = typeof window === "undefined" ? undefined : window.upriv;
   if (!api || typeof api.classifyDroppedPath !== "function") return "file";
   try {
-    const kind = await api.classifyDroppedPath(absolutePath);
-    return kind === "directory" ? "directory" : "file";
+    return (await api.classifyDroppedPath(absolutePath)) === "directory" ? "folder" : "file";
   } catch {
     return "file";
   }
+}
+
+/**
+ * Each file and folder of a drop, as the windows that take several list it.
+ * Rejects when the drop tells no path.
+ */
+export async function droppedItems(
+  snapshot: OsDropSnapshot,
+): Promise<{ path: string; kind: ChosenKind }[]> {
+  const paths = (await droppedOsRootPaths(snapshot)).filter(isAbsoluteOsFilesystemPath);
+  if (paths.length === 0) throw new Error("the drop tells no path");
+  return Promise.all(paths.map(async (path) => ({ path, kind: await kindOfDroppedPath(path) })));
 }
 
 /**
@@ -43,7 +58,7 @@ export async function vaultListDropSource(
     return {
       fileName,
       absolutePath: root,
-      shape: await shapeOfDroppedPath(root),
+      shape: (await kindOfDroppedPath(root)) === "folder" ? "directory" : "file",
     };
   }
 

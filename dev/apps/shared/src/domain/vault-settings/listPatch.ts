@@ -18,18 +18,6 @@ export function vaultSettingsToListPatch(settings: VaultSettings): VaultSettings
   };
 }
 
-/** List patch after `vault_rename` — identity only; other fields stay as already on the list. */
-export function vaultSettingsIdentityListPatch(
-  baseline: VaultSettings,
-  id: string,
-  displayName: string,
-): VaultSettingsListPatch {
-  return vaultSettingsToListPatch({
-    ...baseline,
-    vault: { ...baseline.vault, id, display_name: displayName },
-  });
-}
-
 /** List row after an Unlock effort change. Other fields stay as they are on the row. */
 export function applyVaultKdfCost(vault: VaultListItem, kdf: KdfCost): VaultListItem {
   if (vault.kdf && kdfCostsEqual(vault.kdf, kdf)) return vault;

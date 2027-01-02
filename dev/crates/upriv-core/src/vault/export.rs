@@ -1530,7 +1530,7 @@ mode = "encrypted"
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         let (_tmp, root) = vault_with_a_layout();
-        let backup = crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        let backup = crate::vault::back_up_now(&root, "notes", &test_job_id()).unwrap();
         let blob = walkdir_files(&root.vault_store_dir("notes").unwrap().join("data"))
             .into_iter()
             .next()

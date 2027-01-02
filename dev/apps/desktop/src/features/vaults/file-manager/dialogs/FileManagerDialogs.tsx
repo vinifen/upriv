@@ -58,7 +58,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
           open
           title={t("modal.file_manager.link.title")}
           onClose={fm.links.cancel}
-          panelClassName="max-w-md"
+          size="question"
           rootClassName="z-[120]"
           footer={
             <div className="flex flex-wrap justify-end gap-2">
@@ -99,7 +99,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
         titleIcon="trash"
         contextTitle={deleteTarget?.name}
         onClose={closeDelete}
-        panelClassName="max-w-md"
+        size="question"
         rootClassName="z-[120]"
         footer={
           <div className="flex flex-wrap justify-end gap-2">
@@ -142,7 +142,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
         }
         titleIcon="file"
         onClose={cancelUnsavedPrompt}
-        panelClassName="max-w-md"
+        size="question"
         rootClassName="z-[120]"
         footer={
           isImportInProgressPrompt ? (
@@ -202,7 +202,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
         title={t("modal.file_manager.changed.title")}
         titleIcon="file"
         onClose={() => fm.changedFile.answer("cancel")}
-        panelClassName="max-w-md"
+        size="question"
         rootClassName="z-[125]"
         footer={
           <div className="flex flex-wrap justify-end gap-2">

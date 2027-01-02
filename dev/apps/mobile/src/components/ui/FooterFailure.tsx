@@ -1,5 +1,5 @@
-import { Text } from "react-native";
 import { useTheme } from "@/theme";
+import { Text } from "./Text";
 
 /** Why what a window started failed, on a line of its own above the footer's buttons. */
 export function FooterFailure({ children }: { children: string }) {

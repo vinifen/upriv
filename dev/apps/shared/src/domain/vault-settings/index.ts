@@ -26,7 +26,6 @@ export {
 } from "./types";
 export {
   vaultSettingsToListPatch,
-  vaultSettingsIdentityListPatch,
   applyVaultSettingsListPatch,
   applyVaultStorageMode,
   applyVaultKdfCost,
@@ -36,9 +35,11 @@ export { rebaseQuietLockedVaultSettings } from "./rebaseQuiet";
 export {
   VAULT_SETTINGS_MENU_ICON,
   VAULT_SETTINGS_MENU_I18N,
+  isVaultChangeArea,
   vaultSettingsAreaTitleKey,
   vaultRowControls,
   vaultSettingsMenuEntries,
+  type VaultChangeArea,
   type VaultRowControls,
   type VaultSettingsAreaId,
   type VaultSettingsMenuEntry,

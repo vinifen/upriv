@@ -23,6 +23,7 @@ import {
   rpcVaultSessionsEnded,
   rpcVaultUnfinishedSweep,
 } from "@/lib/rpc";
+import { pickImportFolderGrant } from "@/features/vaults/file-manager/lib/osFileImport";
 import {
   contentTreeClaimedForCreate,
   importContentTree,
@@ -33,6 +34,7 @@ import { mountDeviceTrees } from "./deviceTrees";
 import { nativeFileNoticeFeed } from "./fileNoticeFeed";
 import { nativeTooNewStore } from "./tooNewStore";
 import { nativePickedTrees } from "./pickedTrees";
+import { pickPhoneFiles } from "./pickPhoneFiles";
 import { checkTree } from "./safDataFolder";
 
 const contentIo: ContentTreeImportIo = {
@@ -109,9 +111,17 @@ export const nativeVaultService = createLiveVaultService({
   // The picked folder is reached at its tree's root, so core walks and reads
   // it there, under the name its picker gave.
   importInto: (vaultId, input, job) =>
-    nativePickedTrees.withPickedFolder(input.source, job, (root) =>
-      rpcVaultImportInto(vaultId, { ...input, source: root }, job),
+    nativePickedTrees.withPickedItems(input.items, job, (paths) =>
+      rpcVaultImportInto(vaultId, input, paths, job),
     ),
+  async pickImportItems(kind) {
+    if (kind === "file") {
+      const picked = (await pickPhoneFiles({ multiple: true, copy: false })) ?? [];
+      return picked.map(({ uri, name }) => ({ path: uri, name, kind }));
+    }
+    const grant = await pickImportFolderGrant();
+    return grant ? [{ path: grant.directoryUri, name: grant.folderName, kind }] : [];
+  },
   closePhase: (vaultId) => rpcVaultClosePhase(vaultId),
   async exportCapabilities() {
     return rpcVaultExportCapabilities();

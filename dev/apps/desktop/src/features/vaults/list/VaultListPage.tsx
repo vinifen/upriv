@@ -134,11 +134,11 @@ export function VaultListPage() {
       <VaultBackupsModal
         vault={backups.vault}
         open={backups.open}
-        canSaveNow={backups.canSaveNow}
-        saveJob={backups.saveJob}
+        canBackUpNow={backups.canBackUpNow}
+        backupJob={backups.backupJob}
         closeBackup={backups.closeBackup}
-        onSaveNow={backups.onSaveNow}
-        onStopSave={backups.onStopSave}
+        onBackUpNow={backups.onBackUpNow}
+        onStopBackup={backups.onStopBackup}
         onStopCloseBackup={backups.onStopCloseBackup}
         changeBackup={backups.changeBackup}
         onStopChangeBackup={backups.onStopChangeBackup}
@@ -196,52 +196,9 @@ export function VaultListPage() {
         onConfirm={exportVault.onConfirm}
         onStop={exportVault.onStop}
       />
-      <VaultSettingsModal
-        vault={settings.vault}
-        area={settings.area}
-        open={settings.open}
-        onClose={settings.onClose}
-        pipelineListStatus={list.pipelineListStatus}
-        onVaultSettingsSaved={settings.onVaultSettingsSaved}
-        onRenamed={settings.onRenamed}
-        onPersistBusyChange={settings.onPersistBusyChange}
-        onNotice={settings.onNotice}
-        passwordJob={settings.passwordJob}
-        passwordOutcome={settings.passwordOutcome}
-        onChangePassword={settings.onChangePassword}
-        onFinishPasswordChange={settings.onFinishPasswordChange}
-        onStopPasswordChange={settings.onStopPasswordChange}
-        kdfJob={settings.kdfJob}
-        kdfOutcome={settings.kdfOutcome}
-        onChangeKdf={settings.onChangeKdf}
-        onStopKdfChange={settings.onStopKdfChange}
-        storageJob={settings.storageJob}
-        storageOutcome={settings.storageOutcome}
-        onChangeStorage={settings.onChangeStorage}
-        onStopStorageChange={settings.onStopStorageChange}
-        groups={settings.groups}
-        takenNames={settings.takenNames}
-        onCommitGroupAssignment={settings.onCommitGroupAssignment}
-      />
-      <VaultGroupSettingsModal
-        groupId={groupSettings.groupId}
-        group={groupSettings.group}
-        vaults={groupSettings.vaults}
-        groups={groupSettings.groups}
-        includeHidden={groupSettings.includeHidden}
-        onClose={groupSettings.onClose}
-        onSave={groupSettings.onSave}
-        onNotice={groupSettings.onNotice}
-        onBusyTimeout={groupSettings.onBusyTimeout}
-      />
-      <VaultGroupDeleteModal
-        groupId={groupDelete.groupId}
-        group={groupDelete.group}
-        onClose={groupDelete.onClose}
-        onDelete={groupDelete.onDelete}
-        onNotice={groupDelete.onNotice}
-        onBusyTimeout={groupDelete.onBusyTimeout}
-      />
+      <VaultSettingsModal {...settings} pipeline={list.pipelineListStatus} />
+      <VaultGroupSettingsModal {...groupSettings} />
+      <VaultGroupDeleteModal {...groupDelete} />
       <FileManagerLayer vaults={list.vaults} />
       <AppSettingsModal
         open={appSettings.open}
@@ -253,17 +210,7 @@ export function VaultListPage() {
           list.vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId
         }
       />
-      <VaultGroupsModal
-        open={groupsModal.open}
-        vaults={groupsModal.vaults}
-        groups={groupsModal.groups}
-        includeHidden={groupsModal.includeHidden}
-        onCreateGroup={groupsModal.onCreateGroup}
-        onNotice={groupsModal.onNotice}
-        onBusyTimeout={groupsModal.onBusyTimeout}
-        onClose={groupsModal.onClose}
-        onDirtyChange={groupsModal.onDirtyChange}
-      />
+      <VaultGroupsModal {...groupsModal} />
       <DataFolderModal
         open={dataFolder.open}
         onClose={dataFolder.onClose}

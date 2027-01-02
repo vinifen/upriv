@@ -1,6 +1,6 @@
 import type { FolderPosition } from "@upriv/shared/react";
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import {
   Button,
   DropdownMenu,
@@ -8,6 +8,7 @@ import {
   IconButton,
   type DropdownMenuItem,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";

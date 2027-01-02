@@ -44,9 +44,7 @@ use super::folder_vault::{look_into, ChosenFolder};
 use super::found_vault::{in_zip, Found};
 use super::meta_folder::SETTINGS_MAX_BYTES;
 use super::new_files::{flush_folders, NewFiles};
-use super::os_import::{
-    drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem, ChosenName,
-};
+use super::os_import::{drive_file_limit, ensure_free_bytes, Blocked, BlockedItems, ChosenItem};
 use super::persistence::{backup_written_at, save_vault_persistence, VaultPersistence, WrittenZip};
 use super::taken_names::settle_identity;
 use super::unfinished::{forget_import, record_import};
@@ -206,7 +204,7 @@ fn copy_from_folder(
         // that takes it later finds the mark.
         with_held_vault(hold, || Ok(()))?;
     }
-    let (name, ..) = ChosenName::Kept(chosen.name).of(chosen.path);
+    let (name, ..) = chosen.names();
     copy_vault(root, settings, &mut vault, &name, keep_backups, job)
 }
 
@@ -550,9 +548,9 @@ mod tests {
     };
     use crate::vault::os_import::{with_file_limit, with_free_bytes};
     use crate::vault::{
-        close_vault, create_vault, delete_backups, delete_vault, export_store_zip, fs_problems,
-        fs_write_file, list_backups, load_vault_persistence, open_vault, probe_import_folder,
-        rebuild_vault, save_backup_now, update_blobs, ImportProbeKind, StoreExportInclude,
+        back_up_now, close_vault, create_vault, delete_backups, delete_vault, export_store_zip,
+        fs_problems, fs_write_file, list_backups, load_vault_persistence, open_vault,
+        probe_import_folder, rebuild_vault, update_blobs, ImportProbeKind, StoreExportInclude,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -577,7 +575,7 @@ mod tests {
 
     /// A backup of the vault `notes`, by its locator.
     fn backed_up(root: &DataFolder) -> String {
-        let saved = save_backup_now(root, "notes", &test_job_id()).unwrap();
+        let saved = back_up_now(root, "notes", &test_job_id()).unwrap();
         format!("{BACKUP_LOCATOR_PREFIX}notes/{}", saved.entry.key)
     }
 

@@ -1,11 +1,12 @@
 import { Fragment, type ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { breadcrumbShrink, pathBreadcrumbs } from "@upriv/shared";
 import { Icon } from "@/components/icons";
+import { Text, textRow } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 
-/** Row under the tabs: vault name › folders › file, plus optional controls. */
+/** Row under the tabs: vault name › folders › file, plus optional controls, as tall with or without them. */
 export function EditorPathBar({
   vaultName,
   path,
@@ -63,18 +64,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    minHeight: 24,
+    minHeight: 32,
     paddingLeft: 16,
     paddingRight: 8,
     paddingVertical: 4,
   },
   crumbs: {
+    ...textRow,
     flex: 1,
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",
-    overflow: "hidden",
   },
   crumb: { fontSize: 12, maxWidth: 160, minWidth: 20 },
   lastCrumb: { minWidth: 32 },

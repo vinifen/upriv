@@ -76,7 +76,7 @@ import {
   VaultSettingsCloseSection,
   VaultSettingsGroupSection,
   VaultSettingsKdfSection,
-  VaultSettingsOverwritingSection,
+  VaultSettingsPrivacySection,
   VaultSettingsSection,
   VaultSettingsStorageSection,
   VaultSettingsUnlockedFolderSection,
@@ -151,7 +151,7 @@ const SECTION_TITLES: Record<CreateVaultSectionId, I18nKey> = {
   clipboard: "modal.vault_settings.section.clipboard",
   list: "vault.create.section.list",
   file_manager: "vault.create.section.file_manager",
-  overwriting: "modal.vault_settings.section.overwriting",
+  privacy: "modal.vault_settings.section.privacy",
 };
 
 /** A section, with its choice on the header. It opens by itself on a problem inside it. */
@@ -904,9 +904,9 @@ function CreateVaultSettingsStep(form: StepProps) {
         </SettingsLockedFields>
       </CreateVaultSection>
 
-      <CreateVaultSection id="overwriting" form={form}>
+      <CreateVaultSection id="privacy" form={form}>
         <SettingsLockedFields draft={draft}>
-          <VaultSettingsOverwritingSection
+          <VaultSettingsPrivacySection
             settings={draft.security}
             plaintext={draft.storage.mode === "plain_text"}
             onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}

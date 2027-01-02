@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import {
   formatBytes,
-  formatLogFileDate,
+  formatIsoDate,
+  type DateFormat,
   logSeqRange,
   MODAL_CLOSE_MS,
   parseLogLine,
@@ -28,7 +29,7 @@ interface LogsModalProps {
 }
 
 export function LogsModal({ open, onClose }: LogsModalProps) {
-  const { locale, t } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
   const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const {
@@ -360,7 +361,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
         titleIcon="terminal"
         contextTitle={activeFile?.filename}
         onClose={onClose}
-        panelClassName="max-w-5xl"
+        size="wide"
         footer={footer}
       >
         {activeFile ? (
@@ -383,10 +384,6 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
                     {t("action.retry")}
                   </Button>
                 </div>
-              </div>
-            ) : loading && listLimit.visible ? (
-              <div className="py-10 text-center font-mono text-sm text-on-surface-variant">
-                <p>{t("modal.logs.loading")}</p>
               </div>
             ) : !loading &&
               loadFailed &&
@@ -426,7 +423,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
                     <LogFileRow
                       key={entry.filename}
                       entry={entry}
-                      locale={locale}
+                      dateFormat={dateFormat}
                       checked={selectable && selected.has(entry.filename)}
                       selectionDisabled={deleteTargets !== null || Boolean(openingFilename)}
                       opening={openingFilename === entry.filename}
@@ -527,7 +524,7 @@ function LogListToolbar({
 
 interface LogFileRowProps {
   entry: AppLogFile;
-  locale: string;
+  dateFormat: DateFormat;
   checked: boolean;
   selectionDisabled: boolean;
   opening?: boolean;
@@ -542,7 +539,7 @@ interface LogFileRowProps {
 
 function LogFileRow({
   entry,
-  locale,
+  dateFormat,
   checked,
   selectionDisabled,
   opening = false,
@@ -595,7 +592,7 @@ function LogFileRow({
             ) : null}
           </span>
           <span className="mt-0.5 block text-xs text-on-surface-variant">
-            {formatLogFileDate(entry.createdAt, locale)}
+            {formatIsoDate(entry.createdAt, dateFormat)}
             <span aria-hidden className="mx-1.5">
               ·
             </span>

@@ -1,18 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Animated,
-  Dimensions,
-  Easing,
-  Image,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Animated, Dimensions, Easing, Image, StatusBar, StyleSheet, View } from "react-native";
 import { DEFAULT_UI_THEME, OPENING_COVER_FADE_MS } from "@upriv/shared";
 import type { DataFolderGateView } from "@upriv/shared/react";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { hideNativeSplash, isNativeSplashVisible } from "@/lib/nativeSplash";
 import { ThemeScope, colorsForTheme, useTheme } from "@/theme";
@@ -30,7 +21,8 @@ type OpeningCoverProps = DataFolderGateView["cover"];
 /**
  * JS twin of the native splash (same color, logo, and position), in the
  * default theme: it covers the app while a data folder opens, so the saved
- * theme, language, and rows of that one never change in sight.
+ * theme, language, and rows of that one never change in sight. The icon stands
+ * alone until the opening fails or its drive takes too long.
  *
  * At launch the native splash stays up until the data folder is open, and
  * fades straight into the app, or until something must show under the icon,
@@ -51,13 +43,13 @@ interface CoverProps extends OpeningCoverProps {
   onLogoTop: (top: number) => void;
 }
 
-function Cover({ phase, line, stuck, retry, giveUp, logoTop, onLogoTop }: CoverProps) {
+function Cover({ phase, stuck, retry, giveUp, logoTop, onLogoTop }: CoverProps) {
   const { t } = useTranslation();
-  const { colors, typography } = useTheme();
+  const { typography } = useTheme();
   const coverRef = useRef<View>(null);
   const [opacity] = useState(() => new Animated.Value(1));
   const up = phase === "up";
-  const says = stuck !== null || line !== null;
+  const says = stuck !== null || giveUp !== null;
 
   useEffect(() => {
     if (up) {
@@ -104,6 +96,8 @@ function Cover({ phase, line, stuck, retry, giveUp, logoTop, onLogoTop }: CoverP
             source={splashImage}
             style={[styles.logo, { top: logoTop }]}
             resizeMode="contain"
+            accessible
+            accessibilityLabel={t("loading.opening_data_folder")}
             accessibilityIgnoresInvertColors
           />
           <View style={[styles.status, { top: logoTop + SPLASH_IMAGE_SIZE }]}>
@@ -114,17 +108,10 @@ function Cover({ phase, line, stuck, retry, giveUp, logoTop, onLogoTop }: CoverP
                 </Text>
                 <Button label={t("action.retry")} variant="primary" onPress={retry} />
               </>
-            ) : line !== null ? (
+            ) : giveUp !== null ? (
               <>
-                <ActivityIndicator size="large" color={colors.accent} />
-                <Text style={[typography.bodyMuted, styles.text]}>{line}</Text>
-                {giveUp !== null ? (
-                  <Button
-                    label={t("loading.give_up_opening")}
-                    variant="secondary"
-                    onPress={giveUp}
-                  />
-                ) : null}
+                <Text style={[typography.bodyMuted, styles.text]}>{t("loading.opening_slow")}</Text>
+                <Button label={t("loading.give_up_opening")} variant="secondary" onPress={giveUp} />
               </>
             ) : null}
           </View>

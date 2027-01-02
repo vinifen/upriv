@@ -7,12 +7,14 @@ import { interpolate } from "../../../i18n/interpolate";
 import type { I18nParams } from "../../../i18n/types";
 import { parseMarkdownNote } from "../../file-manager/markdownDocument";
 import { parseWorkspaceSnapshot } from "../../file-manager/workspaceSnapshot";
+import type { DateFormat } from "../../format/datetime";
 import { buildCreateVaultResult } from "../buildResult";
 import {
   buildVaultWelcomeFiles,
   isRootWelcomeReadmePath,
   vaultGetsWelcomeReadme,
   VAULT_WELCOME_README_PATH,
+  type VaultWelcomeContext,
 } from "../welcomeReadme";
 import { createVaultDraftFixture } from "./fixtures";
 
@@ -20,12 +22,17 @@ function translator(catalog: Record<string, string>) {
   return (key: I18nKey, params?: I18nParams) => interpolate(catalog[key] ?? key, params);
 }
 
-const NOW = new Date("2026-10-09T20:30:00Z");
+const NOW = new Date(2026, 9, 9, 20, 30);
+
+function dateFormat(locale: string): DateFormat {
+  return { locale, timeFormat: "24h", dateOrder: "day" };
+}
 
 const scratch = {
   source: "scratch" as const,
   displayName: "Tax papers",
   kdf: { memoryMib: 1536, passes: 4 },
+  storageMode: "encrypted" as const,
 };
 
 describe("vaultGetsWelcomeReadme", () => {
@@ -94,119 +101,159 @@ describe("isRootWelcomeReadmePath", () => {
 });
 
 describe("buildVaultWelcomeFiles", () => {
+  const LOCALES = [
+    ["en", en],
+    ["pt-BR", ptBR],
+    ["es", es],
+  ] as const;
+
+  /** The note of `vault` made on a computer, in English, unless `context` says otherwise. */
+  function note(
+    vault: Partial<Parameters<typeof buildVaultWelcomeFiles>[0]> = {},
+    context: Partial<VaultWelcomeContext> = {},
+  ): string {
+    const welcome = buildVaultWelcomeFiles(
+      { ...scratch, ...vault },
+      { t: translator(en), dateFormat: dateFormat("en"), onPhone: false, now: NOW, ...context },
+    );
+    if (!welcome) throw new Error("expected a note");
+    return welcome.readme;
+  }
+
+  function parsed(readme: string) {
+    const { document } = parseMarkdownNote(readme);
+    if (document.status !== "ok") throw new Error("expected a parsed note");
+    return document.blocks;
+  }
+
   it("is skipped for a store zip import", () => {
-    const ctx = { t: translator(en), locale: "en", now: NOW };
+    const context = { t: translator(en), dateFormat: dateFormat("en"), onPhone: false, now: NOW };
     const storeZip = {
       ...scratch,
       source: "import" as const,
       importFileName: "vault.zip",
       importLayout: "store" as const,
     };
-    expect(buildVaultWelcomeFiles(storeZip, ctx)).toBeUndefined();
-    expect(buildVaultWelcomeFiles(scratch, ctx)).toBeDefined();
+    expect(buildVaultWelcomeFiles(storeZip, context)).toBeUndefined();
+    expect(buildVaultWelcomeFiles(scratch, context)).toBeDefined();
   });
 
-  it("writes the vault facts in the UI language", () => {
-    const welcome = buildVaultWelcomeFiles(scratch, {
-      t: translator(ptBR),
-      locale: "pt-BR",
-      now: NOW,
-    });
-    expect(welcome?.readme).toContain("# Tax papers\n");
-    expect(welcome?.readme).toContain(`## ${ptBR["vault.welcome_readme.about_heading"]}`);
-    expect(welcome?.readme).toContain(
-      `- **${ptBR["vault.welcome_readme.field.name"]}:** Tax papers`,
+  it("writes the vault's facts in a table of two columns, in the UI language", () => {
+    const readme = note(
+      {},
+      {
+        t: translator(ptBR),
+        dateFormat: { locale: "pt-BR", timeFormat: "12h", dateOrder: "year" },
+      },
     );
-    expect(welcome?.readme).toContain(
-      `- **${ptBR["vault.welcome_readme.field.unlock_effort"]}:** 1,5 GiB, 4 passadas`,
+    expect(readme).toContain(
+      [
+        "# Tax papers",
+        "",
+        "Esta nota veio com o cofre. Edite ou exclua quando quiser.",
+        "",
+        "| Nome | Tax papers |",
+        "| --- | --- |",
+        "| Criado em | 2026/out/09 8:30 PM |",
+        "| Esforço de desbloqueio | 1,5 GiB, 4 passadas |",
+        "",
+      ].join("\n"),
     );
-    expect(welcome?.readme).toContain(`**${ptBR["modal.file_manager.markdown.preview"]}**`);
-    expect(welcome?.readme).toContain(`- ${ptBR["vault.welcome_readme.tip.name"]}`);
-    expect(welcome?.readme).not.toContain("{read}");
   });
 
-  it("covers the file manager, the unlocked folder, and backups with every value filled in", () => {
-    for (const [locale, catalog] of [
-      ["en", en],
-      ["pt-BR", ptBR],
-      ["es", es],
-    ] as const) {
-      const readme =
-        buildVaultWelcomeFiles(scratch, { t: translator(catalog), locale, now: NOW })?.readme ?? "";
-      for (const heading of [
-        "vault.welcome_readme.features_heading",
-        "vault.welcome_readme.unlocked_heading",
-        "vault.welcome_readme.backups_heading",
-        "vault.welcome_readme.tips_heading",
-      ] as const) {
-        expect(readme).toContain(`## ${catalog[heading]}`);
-      }
-      expect(readme).toContain(
-        `**${catalog["modal.vault_settings.field.unlocked_folder.when_encrypted"]}**`,
-      );
-      expect(readme).toContain(`**${catalog["modal.vault_settings.field.backup.enabled"]}**`);
-      expect(readme).toContain(`**${catalog["action.backups"]}**`);
-      expect(readme).not.toMatch(/\{[a-z_]+\}/);
-      expect(readme).not.toContain("vault.welcome_readme.");
+  it("says where the originals stay and what erases them, by the names on screen", () => {
+    for (const [locale, catalog] of LOCALES) {
+      const readme = note({}, { t: translator(catalog), dateFormat: dateFormat(locale) });
+      expect(readme).toContain(`## ${catalog["vault.welcome_readme.originals_heading"]}`);
+      expect(readme).toContain(`**${catalog["overwrite.title"]}**`);
+      expect(readme).toContain(`**${catalog["app.menu.more"]}**`);
     }
   });
 
-  it("shows an unlabeled and a labeled hidden block in each language", () => {
-    for (const [locale, catalog] of [
-      ["en", en],
-      ["pt-BR", ptBR],
-      ["es", es],
-    ] as const) {
-      const welcome = buildVaultWelcomeFiles(scratch, { t: translator(catalog), locale, now: NOW });
-      const note = parseMarkdownNote(welcome?.readme ?? "").document;
-      if (note.status !== "ok") throw new Error("expected a parsed note");
-      const blocks = note.blocks.filter((block) => block.type === "code");
-      expect(blocks).toEqual([
+  it("fills every sentence in each language, for each kind of vault and device", () => {
+    for (const [locale, catalog] of LOCALES) {
+      for (const storageMode of ["encrypted", "plain_text"] as const) {
+        for (const onPhone of [false, true]) {
+          const readme = note(
+            { storageMode },
+            { t: translator(catalog), dateFormat: dateFormat(locale), onPhone },
+          );
+          expect(readme).not.toMatch(/\{[a-z_]+\}/);
+          expect(readme).not.toContain("vault.welcome_readme.");
+        }
+      }
+    }
+  });
+
+  it("says how other apps reach the files by what the vault is, and leaves it out on a phone", () => {
+    const setting = `**${en["modal.vault_settings.field.unlocked_folder.when_encrypted"]}**`;
+    const plain = en["vault.welcome_readme.apps_plain"];
+    const heading = `## ${en["vault.welcome_readme.apps_heading"]}`;
+
+    const encrypted = note();
+    expect(encrypted).toContain(heading);
+    expect(encrypted).toContain(setting);
+    expect(encrypted).not.toContain(plain);
+
+    const plainText = note({ storageMode: "plain_text" });
+    expect(plainText).toContain(`${heading}\n\n${plain}\n`);
+    expect(plainText).not.toContain(setting);
+
+    for (const storageMode of ["encrypted", "plain_text"] as const) {
+      const phone = note({ storageMode }, { onPhone: true });
+      expect(phone).not.toContain(heading);
+      expect(phone).not.toContain(setting);
+      expect(phone).not.toContain(plain);
+    }
+  });
+
+  it("shows a hidden block and how it opens in each language", () => {
+    for (const [locale, catalog] of LOCALES) {
+      const blocks = parsed(note({}, { t: translator(catalog), dateFormat: dateFormat(locale) }));
+      const label = catalog["vault.welcome_readme.secret_label"];
+      expect(blocks.filter((block) => block.type === "code")).toEqual([
         {
           type: "code",
           text: catalog["vault.welcome_readme.secret_example"],
-          lang: null,
-          secret: true,
-        },
-        {
-          type: "code",
-          text: catalog["vault.welcome_readme.secret_labeled_example"],
-          lang: catalog["vault.welcome_readme.secret_labeled_fence"],
+          lang: label,
           secret: true,
         },
       ]);
-      const inlineCodes = note.blocks.flatMap((block) =>
+      const inlineCodes = blocks.flatMap((block) =>
         block.type === "paragraph"
           ? block.children.filter((child) => child.type === "code").map((child) => child.text)
           : [],
       );
-      expect(inlineCodes).toContain("```*");
-      expect(inlineCodes).toContain(
-        `\`\`\`*${catalog["vault.welcome_readme.secret_labeled_fence"]}`,
-      );
-      expect(welcome?.readme).not.toMatch(/\{(read|copy|fence)\}/);
+      expect(inlineCodes).toEqual([`\`\`\`*${label}`]);
     }
   });
 
-  it("keeps user text from turning into Markdown", () => {
-    const welcome = buildVaultWelcomeFiles(
-      { ...scratch, displayName: "My *vault* [x]" },
-      { t: translator(en), locale: "en", now: NOW },
-    );
-    expect(welcome?.readme).toContain("# My \\*vault\\* \\[x\\]\n");
-    expect(welcome?.readme).toContain("- **Name:** My \\*vault\\* \\[x\\]");
+  it("keeps a name from turning into Markdown or breaking the table", () => {
+    const readme = note({ displayName: "My *vault* [x] | 2026" });
+    expect(readme).toContain("# My \\*vault\\* \\[x\\] \\| 2026\n");
+    const [table] = parsed(readme).filter((block) => block.type === "table");
+    expect(table.header).toHaveLength(2);
+    expect(JSON.stringify(table.header[1])).toContain("My *vault* [x] | 2026");
+    expect(table.rows).toHaveLength(2);
   });
 
   it("names the default effort when the create chose none", () => {
-    const welcome = buildVaultWelcomeFiles(
-      { ...scratch, kdf: undefined },
-      { t: translator(en), locale: "en", now: NOW },
+    expect(note({ kdf: undefined })).toContain("| Unlock effort | 256 MiB, 8 passes |");
+  });
+
+  it("says how to edit it last", () => {
+    expect(note()).toMatch(
+      /\n---\n\nTo edit this note, switch from \*\*Read\*\* to \*\*Code\*\*\.\n$/,
     );
-    expect(welcome?.readme).toContain("- **Unlock effort:** 256 MiB, 8 passes");
   });
 
   it("opens the README in Read view on first open", () => {
-    const welcome = buildVaultWelcomeFiles(scratch, { t: translator(en), locale: "en", now: NOW });
+    const welcome = buildVaultWelcomeFiles(scratch, {
+      t: translator(en),
+      dateFormat: dateFormat("en"),
+      onPhone: false,
+      now: NOW,
+    });
     const snapshot = parseWorkspaceSnapshot(welcome?.workspace ?? "");
     expect(snapshot).toEqual({
       format_version: 1,

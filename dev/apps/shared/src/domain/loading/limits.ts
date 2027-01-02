@@ -25,6 +25,12 @@ export const NO_DEADLINE_MS = 0;
 /** Delay before a spinner or the elapsed time appears, so fast work never flashes one. */
 export const LOADING_APPEAR_DELAY_MS = 1_000;
 
+/**
+ * Delay before a skeleton is drawn, so what lands sooner never flashes one. It
+ * holds its room from the start, and nothing moves when the content lands.
+ */
+export const SKELETON_APPEAR_DELAY_MS = 200;
+
 /** `m:ss`, then `h:mm:ss` from one hour on. */
 export function formatElapsed(elapsedMs: number): string {
   const totalSec = Math.max(0, Math.floor(elapsedMs / 1000));

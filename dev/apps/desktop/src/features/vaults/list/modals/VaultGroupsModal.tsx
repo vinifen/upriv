@@ -1,222 +1,112 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Modal } from "@/components/ui";
-import { AppSettingsGroupsSection } from "@/features/app/settings/appSettingsForm";
-import { useAppSettingsContext } from "@/features/app/settings";
-import { useTranslation } from "@/i18n";
-import { desktopErrorI18nKey } from "@/lib/errorMessages";
+import { useId } from "react";
 import {
-  validateDisplayName,
-  normalizeStoredName,
+  VAULT_DISPLAY_NAME_MAX_LENGTH,
+  liveDisplayNameError,
   type VaultGroup,
   type VaultListItem,
 } from "@upriv/shared";
-import { useWindowSave } from "@upriv/shared/react";
+import {
+  useCloseOnLostSettings,
+  useNewGroupDraft,
+  type NewGroupDraftOptions,
+} from "@upriv/shared/react";
+import {
+  DisplayNameFieldError,
+  SettingsField,
+  SettingsFormGrid,
+  settingsControlClass,
+} from "@/components/settings";
+import { Modal, SaveFooter, SavingFields, SwitchRow } from "@/components/ui";
+import { useAppSettingsContext } from "@/features/app/settings";
+import { useTranslation } from "@/i18n";
+import { desktopErrorI18nKey } from "@/lib/errorMessages";
+import { GroupedVaultPicker } from "./GroupedVaultPicker";
 
-interface VaultGroupsModalProps {
-  open: boolean;
-  onClose: () => void;
+interface VaultGroupsModalProps extends Pick<
+  NewGroupDraftOptions,
+  "open" | "onClose" | "onCreate" | "onNotice" | "onTimeout" | "onDirtyChange"
+> {
   vaults: VaultListItem[];
   groups: VaultGroup[];
-  includeHidden?: boolean;
-  onCreateGroup: (displayName: string, groupedVaultIds: string[], hidden: boolean) => Promise<void>;
-  /** List toast. */
-  onNotice: (message: string) => void;
-  onBusyTimeout?: () => void;
-  onDirtyChange?: (dirty: boolean) => void;
+  includeHidden: boolean;
 }
 
-/** Create groups — opened from the list header's gear menu. */
+/** New group, opened from the list header's gear menu. */
 export function VaultGroupsModal({
-  open,
-  onClose,
   vaults,
   groups,
-  includeHidden = false,
-  onCreateGroup,
-  onNotice,
-  onBusyTimeout,
-  onDirtyChange,
+  includeHidden,
+  ...window
 }: VaultGroupsModalProps) {
   const { t } = useTranslation();
   const { settingsOnDisk, reportDataFolderIntegrityFailure } = useAppSettingsContext();
-
-  const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
-  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [newGroupName, setNewGroupName] = useState("");
-  const [groupedVaultIds, setGroupedVaultIds] = useState<string[]>([]);
-  const [hidden, setHidden] = useState(false);
-  const save = useWindowSave({
-    windowKey: open ? "new" : null,
-    onClose,
-    onNotice,
-    onTimeout: onBusyTimeout,
+  const nameId = useId();
+  useCloseOnLostSettings(window.open, settingsOnDisk, window.onClose);
+  const { draft, patch, toggleVault, save, question, canSave, submit } = useNewGroupDraft({
+    ...window,
     onDataFolderLost: (error) => void reportDataFolderIntegrityFailure(error),
     t,
     errorKey: (error) => desktopErrorI18nKey(error, "error.settings_save_failed"),
   });
 
-  const pendingGroupName = normalizeStoredName(newGroupName);
-  const isDirty = pendingGroupName.length > 0;
-
-  useEffect(() => {
-    onDirtyChange?.(open && isDirty);
-    return () => onDirtyChange?.(false);
-  }, [isDirty, onDirtyChange, open]);
-
-  useEffect(() => {
-    if (open) return;
-    setNewGroupName("");
-    setGroupedVaultIds([]);
-    setHidden(false);
-    setSaveConfirmOpen(false);
-    setDiscardConfirmOpen(false);
-  }, [open]);
-
-  useEffect(() => {
-    if (!isDirty) setSaveConfirmOpen(false);
-  }, [isDirty]);
-
-  const dismissFooterConfirm = useCallback(() => {
-    setDiscardConfirmOpen(false);
-    setSaveConfirmOpen(false);
-  }, []);
-
-  /** The form changed: a pending question, or why the last save failed, no longer fits it. */
-  const edited = () => {
-    dismissFooterConfirm();
-    save.clearFailure();
-  };
-
-  const hadOnDiskRef = useRef(false);
-  useEffect(() => {
-    if (settingsOnDisk) hadOnDiskRef.current = true;
-  }, [settingsOnDisk]);
-
-  useEffect(() => {
-    if (!open || settingsOnDisk || !hadOnDiskRef.current) return;
-    onClose();
-  }, [open, settingsOnDisk, onClose]);
-
-  const requestClose = () => {
-    if (save.busy) {
-      onClose();
-      return;
-    }
-    if (discardConfirmOpen || saveConfirmOpen) {
-      dismissFooterConfirm();
-      return;
-    }
-    if (isDirty) {
-      setDiscardConfirmOpen(true);
-      return;
-    }
-    onClose();
-  };
-
-  const handleSaveClick = () => {
-    if (saveBlocked) return;
-    save.clearFailure();
-    setSaveConfirmOpen(true);
-  };
-
-  const commitSave = () => {
-    if (!isDirty || save.busy) return;
-    dismissFooterConfirm();
-    save.run(
-      () => onCreateGroup(pendingGroupName, groupedVaultIds, hidden),
-      t("toast.group_created", { name: pendingGroupName }),
-    );
-  };
-
-  const saveBlocked =
-    !isDirty || save.busy || saveConfirmOpen || validateDisplayName(pendingGroupName) !== null;
-
-  const footer = (
-    <div className="flex flex-col gap-3">
-      <div className="text-sm" aria-live="polite">
-        {discardConfirmOpen ? (
-          <p className="text-on-surface-variant">{t("modal.vault_settings.discard_confirm")}</p>
-        ) : saveConfirmOpen ? (
-          <p className="text-on-surface-variant">{t("modal.groups.save_confirm")}</p>
-        ) : save.failure ? (
-          <p role="alert" className="text-on-error-container">
-            {save.failure}
-          </p>
-        ) : null}
-      </div>
-      <div className="flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start [&_button]:w-full sm:[&_button]:w-auto">
-        {discardConfirmOpen ? (
-          <>
-            <Button variant="danger" size="md" onClick={onClose}>
-              {t("modal.vault_settings.discard_confirm_action")}
-            </Button>
-            <Button variant="ghost" size="md" onClick={dismissFooterConfirm}>
-              {t("modal.vault_settings.discard_keep_editing")}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              variant="primary"
-              size="md"
-              disabled={!saveConfirmOpen && saveBlocked}
-              onClick={saveConfirmOpen ? commitSave : handleSaveClick}
-            >
-              {saveConfirmOpen
-                ? t("modal.vault_settings.save_confirm_action")
-                : t("modal.vault_settings.save")}
-            </Button>
-            {saveConfirmOpen ? (
-              <Button variant="ghost" size="md" onClick={dismissFooterConfirm}>
-                {t("modal.vault_settings.save_cancel")}
-              </Button>
-            ) : null}
-          </>
-        )}
-      </div>
-    </div>
-  );
-
   return (
     <Modal
-      open={open}
+      open={window.open}
       title={t("app.menu.groups")}
       titleIcon="layers"
-      onClose={requestClose}
-      panelClassName="max-w-3xl"
-      footer={footer}
+      onClose={question.requestClose}
+      size="page"
+      footer={<SaveFooter save={save} question={question} canSave={canSave} onSave={submit} />}
     >
-      <div
-        className="space-y-1.5 sm:space-y-2"
-        onPointerDown={() => {
-          if (discardConfirmOpen || saveConfirmOpen) dismissFooterConfirm();
-        }}
-      >
-        <AppSettingsGroupsSection
-          vaults={vaults}
-          groups={groups}
-          includeHidden={includeHidden}
-          newGroupName={newGroupName}
-          groupedVaultIds={groupedVaultIds}
-          hidden={hidden}
-          onHiddenChange={(next) => {
-            setHidden(next);
-            edited();
-          }}
-          onNewGroupNameChange={(name) => {
-            setNewGroupName(name);
-            edited();
-          }}
-          onToggleGroupedVault={(vaultId) => {
-            setGroupedVaultIds((current) =>
-              current.includes(vaultId)
-                ? current.filter((id) => id !== vaultId)
-                : [...current, vaultId],
-            );
-            edited();
-          }}
-        />
-      </div>
+      <SavingFields saving={save.busy} slow={save.slow} question={question}>
+        <SettingsFormGrid>
+          <p className="text-xs leading-relaxed text-on-surface-variant">
+            {t("modal.app_settings.section.groups_intro")}
+          </p>
+
+          <SettingsField label={t("modal.app_settings.field.new_group_name")} htmlFor={nameId}>
+            <input
+              id={nameId}
+              type="text"
+              value={draft.displayName}
+              autoFocus
+              maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={
+                liveDisplayNameError(draft.displayName, { allowEmpty: true }) ? true : undefined
+              }
+              onChange={(event) => patch({ displayName: event.target.value })}
+              className={settingsControlClass}
+              placeholder={t("vault.group.create.name_label")}
+            />
+            <DisplayNameFieldError name={draft.displayName} allowEmpty />
+          </SettingsField>
+
+          <div className="space-y-2">
+            <p className="font-mono text-xs uppercase tracking-wide text-on-surface-variant">
+              {t("vault.group.create.vaults")}
+            </p>
+            <p className="text-xs leading-relaxed text-on-surface-variant">
+              {t("vault.group.create.vaults_help")}
+            </p>
+            <GroupedVaultPicker
+              vaults={vaults}
+              groups={groups}
+              includeHidden={includeHidden}
+              selectedIds={draft.vaults}
+              onToggle={toggleVault}
+            />
+          </div>
+
+          <SwitchRow
+            checked={draft.hidden}
+            onChange={(hidden) => patch({ hidden })}
+            label={t("vault.group.settings.hidden")}
+            hint={t("vault.group.settings.hidden_help")}
+          />
+        </SettingsFormGrid>
+      </SavingFields>
     </Modal>
   );
 }

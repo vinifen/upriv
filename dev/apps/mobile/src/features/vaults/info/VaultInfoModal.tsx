@@ -1,9 +1,10 @@
 import { useMemo } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { shownPath } from "@/components/folder-list";
 import { SettingsAccordionSection } from "@/components/settings";
 import { InfoFieldList } from "@/features/app/info/InfoFieldList";
 import { Button, ContentSkeleton, Modal } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import {
@@ -43,9 +44,9 @@ export function VaultInfoModal({
   groups = [],
   pipelineListStatus = {},
 }: VaultInfoModalProps) {
-  const { t } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { colors, typography } = useTheme();
-  const { settings, reportDataFolderIntegrityFailure } = useAppSettingsContext();
+  const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const vaultService = useVaultService();
   const backupService = useBackupService();
   const dataFolderService = useDataFolderService();
@@ -55,7 +56,7 @@ export function VaultInfoModal({
     vault,
     open,
     groups,
-    locale: settings.ui.locale,
+    dateFormat,
     vaultService,
     backupService,
     dataFolderService,
@@ -82,7 +83,7 @@ export function VaultInfoModal({
       title={t("modal.vault_info.title")}
       titleIcon="info"
       contextTitle={vault.displayName}
-      panelClassName="max-w-3xl"
+      size="page"
     >
       {snapshot ? (
         <View style={styles.sections}>

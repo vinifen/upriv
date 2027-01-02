@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::device::{this_device, DeviceSystem};
-use crate::error::Result;
+use crate::error::{Result, UprivError};
 use crate::folder_list::backup::{self, AppBackupFolders, BackupPlace, VaultBackupChoice};
 use crate::folder_list::backup_dirs::remove_empty_zips_dirs;
 use crate::folder_list::folder_file::{
@@ -250,17 +250,23 @@ pub(super) fn reach(
     }
 }
 
-/// Each folder this vault's backups may go to, where it is now, and whether
-/// it can take a zip.
-pub(super) fn reachable_targets(
-    root: &DataFolder,
-    vault_id: &str,
-    vault_dir: &Path,
-) -> Vec<(BackupTarget, FolderState)> {
-    let chain = targets(root, vault_id, vault_dir);
-    (0..chain.len())
-        .map(|at| reach(&chain, at, None, FOLDER_STATUS_CHECK_LIMIT, &|| false))
-        .collect()
+/// The name the lists keep of each folder Upriv made, by its ID, whichever
+/// device's list it is in.
+pub(super) fn kept_names(root: &DataFolder, vault_dir: &Path) -> HashMap<String, String> {
+    let app = load_app_settings_at(root.root()).map(|loaded| loaded.settings.backup_folders);
+    let vault = load_vault_settings(vault_dir).map(|settings| settings.backup.devices);
+    let app = app.unwrap_or_default().devices.0.into_values();
+    let vault = vault.unwrap_or_default().0.into_values();
+    let rows = vault
+        .flat_map(|group| group.rows)
+        .chain(app.flat_map(|group| group.rows));
+    let mut names = HashMap::new();
+    for row in rows.filter(|row| !row.name.is_empty()) {
+        if let Some(id) = row.id {
+            names.entry(id).or_insert(row.name);
+        }
+    }
+    names
 }
 
 /// The folder the next backup of a vault goes to ([`folder_in_use`]).
@@ -343,8 +349,10 @@ pub(super) fn check_target(
     );
     within_limit_unless(&target.base, kind, limit, stopped, move || {
         // A writable probe itself creates a file, so validate the chain first.
-        if super::backup::check_backup_dirs(&dir).is_err() {
-            return FolderState::Refused;
+        match super::backup::check_backup_dirs(&dir) {
+            Ok(()) => {}
+            Err(UprivError::Io(error)) => return FolderState::of_io(&error),
+            Err(_) => return FolderState::Refused,
         }
         if !base.host_is_dir() {
             return FolderState::Missing;
@@ -394,21 +402,23 @@ pub(super) fn ready_upriv_folder(
 }
 
 /// Point each folder this device recorded in `saved`, the record of the vault
-/// at `vault_dir`, at where it is now: its drive has another letter or mount
-/// point, or it already has the name of a rename it was waiting for. Returns
-/// the new path of each one that moved, by reference. A folder that is at its
+/// at `vault_dir`, or the one of them `only` names, at where it is now: its
+/// drive has another letter or mount point, or it already has the name of a
+/// rename it was waiting for. Returns the new path of each one that moved, by
+/// reference. A folder that is at its
 /// recorded path stays there, unless another folder with an ID of its own
 /// took that path and the recorded one is found elsewhere.
 pub(super) fn follow_moved_folders(
     saved: &mut VaultPersistence,
     vault_dir: &Path,
+    only: Option<&str>,
 ) -> HashMap<String, String> {
     let mut moved = HashMap::new();
     let Some(vault_id) = vault_dir.file_name().and_then(|id| id.to_str()) else {
         return moved;
     };
     for folder in &mut saved.backup_folders {
-        if !folder.is_this_devices() {
+        if !folder.is_this_devices() || only.is_some_and(|only| folder.reference != only) {
             continue;
         }
         let Some(dir) = folder.candidate() else {
@@ -498,13 +508,16 @@ pub(super) fn away_or_another(upriv_folder: &Path, id: &str) -> bool {
 }
 
 /// The record of the vault at `vault_dir`, with each folder this device wrote
-/// to at its path of now ([`follow_moved_folders`]), kept in the record on the
-/// disk too.
-pub(super) fn load_persistence_following(vault_dir: &Path) -> Result<Option<VaultPersistence>> {
+/// to, or the one `only` names, at its path of now ([`follow_moved_folders`]),
+/// kept in the record on the disk too.
+pub(super) fn load_persistence_following(
+    vault_dir: &Path,
+    only: Option<&str>,
+) -> Result<Option<VaultPersistence>> {
     let Some(mut saved) = load_vault_persistence(vault_dir)? else {
         return Ok(None);
     };
-    let moved = follow_moved_folders(&mut saved, vault_dir);
+    let moved = follow_moved_folders(&mut saved, vault_dir, only);
     if !moved.is_empty() {
         let _ = update_vault_persistence(vault_dir, &saved.vault_id, |saved| {
             for folder in &mut saved.backup_folders {
@@ -598,6 +611,52 @@ mod tests {
         let target = row_target(&gone, tmp.path());
         assert_eq!(check(&target, None), FolderState::Missing);
         assert!(!gone.host_exists());
+    }
+
+    /// A phone's picked folder that was deleted, or whose drive is away: every
+    /// operation in it fails.
+    #[test]
+    fn a_picked_folder_that_does_not_answer_is_missing() {
+        use std::sync::{atomic::Ordering, Arc};
+        const TREE: &str = "content://test/tree/backup-row-away";
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Arc::new(crate::host_fs::test_bridge::TempBridge::new(dir.path()));
+        let row = crate::host_fs::mount_tree(TREE, bridge.clone());
+        let target = row_target(&row, dir.path());
+        assert_eq!(check(&target, None), FolderState::Ok);
+        bridge.unreachable.store(true, Ordering::Relaxed);
+        assert_eq!(check(&target, None), FolderState::Missing);
+        crate::host_fs::unmount_tree(TREE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_backups_that_cannot_be_read_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::test_support::running_as_root() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let target = row_target(tmp.path(), tmp.path());
+        crate::host_fs::create_dir_all(&target.dir).unwrap();
+        let mode = |mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&target.upriv_folder, permissions).unwrap();
+        };
+        mode(0);
+        let state = check(&target, None);
+        mode(0o700);
+        assert_eq!(state, FolderState::NoPermission);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_a_folder_upriv_makes_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = row_target(tmp.path(), tmp.path());
+        std::os::unix::fs::symlink(elsewhere.path(), &target.upriv_folder).unwrap();
+        assert_eq!(check(&target, None), FolderState::Refused);
     }
 
     #[test]

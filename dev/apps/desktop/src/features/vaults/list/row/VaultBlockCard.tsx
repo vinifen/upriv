@@ -98,14 +98,14 @@ export function VaultBlockCard({
   onPlainRecordRetry,
   onPlainRecordForget,
 }: VaultBlockCardProps) {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { settings: appSettings } = useAppSettingsContext();
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
     vaultRowPresentation(vault, pipelineListStatus);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const dragHeld = controls.dragBlocked;
   const isLastOpened = appSettings.ui.last_opened_vault.trim() === vault.id;
-  const when = vaultRowWhen(vault, locale, t);
+  const when = vaultRowWhen(vault, dateFormat, t);
 
   const activateCard = () => {
     if (isReorderActive || isDragging || click === null) return;
@@ -174,7 +174,7 @@ export function VaultBlockCard({
               </span>
             </div>
             <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-semibold leading-snug text-on-surface sm:text-base">
-              <span className="line-clamp-2 min-w-0 flex-1">{vault.displayName}</span>
+              <span className="line-clamp-2 min-w-0">{vault.displayName}</span>
               <VaultPlaintextIndicator storageMode={vault.storageMode} size={13} />
               <VaultLastOpenedIndicator active={isLastOpened} size={13} />
               <VaultFileManagerIndicator vaultId={vault.id} size={13} />

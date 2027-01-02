@@ -18,7 +18,6 @@ import {
   sentVaultSettings,
   parseAppLogFile,
   parseAttachAnswer,
-  parseBackupDestinations,
   parseBackupEntry,
   parseDataFolderApplied,
   parseDataFolderDeleteOutcome,
@@ -49,7 +48,9 @@ import {
   parseDataFolderResolve,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
-  parseBackupListing,
+  parseBackupFolderInUse,
+  parseBackupFolderListing,
+  parseBackupFolders,
   parseBackupExported,
   parseBackupWritten,
   parseBackupsFollowed,
@@ -77,6 +78,7 @@ import {
   type AttachDecision,
   type BlobsUpdate,
   type ChangeVaultPasswordInput,
+  type ChosenKind,
   type CloseVaultOutcome,
   type ImportClassification,
   type ImportedFile,
@@ -90,7 +92,9 @@ import {
   type KdfCost,
   type BackupDeleteInput,
   type BackupDeleteOutcome,
-  type BackupDestination,
+  type BackupFolderInUse,
+  type BackupFolderListing,
+  type BackupFolders,
   type VaultDeleteInput,
   type VaultKeyStatus,
   type JobProgress,
@@ -129,7 +133,6 @@ import {
   type UnlockedFolderInfo,
   type VaultBackupEntry,
   type VaultBackupExported,
-  type VaultBackupListing,
   type VaultBackupWritten,
   type VaultCloseReason,
   type VaultDeleteOutcome,
@@ -1111,16 +1114,23 @@ export async function rpcVaultImportFilesZip(
 }
 
 /**
- * A chosen folder into the closed vault `id`, as the job `job`. `input.source`
- * is where Rust reaches it: a picked tree's root, with its picker's name as
- * `input.name`.
+ * What was chosen into the closed vault `id`, as the job `job`. `paths` is
+ * where Rust reads each of `input.items`, whose names its pickers told: a
+ * root says none.
  */
 export async function rpcVaultImportInto(
   id: string,
   input: ImportIntoInput,
+  paths: readonly string[],
   job: string,
 ): Promise<ImportedInto> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_INTO, { id, ...input, job });
+  const items = input.items.map(({ name }, index) => ({ path: paths[index], name }));
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_INTO, {
+    id,
+    ...input,
+    items,
+    job,
+  });
   return parseImportedInto(requireRecord(raw, "vault_import_into"));
 }
 
@@ -1450,8 +1460,23 @@ export async function rpcVaultPlainUnsend(id: string, paths: string[]): Promise<
   };
 }
 
-export async function rpcBackupList(id: string): Promise<VaultBackupListing> {
-  return parseBackupListing(await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_LIST, { id }));
+export async function rpcBackupFolders(id: string): Promise<BackupFolders> {
+  return parseBackupFolders(await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDERS, { id }));
+}
+
+export async function rpcBackupFolderInUse(id: string): Promise<BackupFolderInUse> {
+  return parseBackupFolderInUse(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_IN_USE, { id }),
+  );
+}
+
+export async function rpcBackupFolderList(
+  id: string,
+  folder: string,
+): Promise<BackupFolderListing> {
+  return parseBackupFolderListing(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_LIST, { id, folder }),
+  );
 }
 
 /**
@@ -1476,19 +1501,13 @@ export async function rpcBackupDelete(
 export const rpcBackupPreview = (target: { id: string } | { row: number | null }) =>
   nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PREVIEW, target);
 
-export async function rpcBackupDestinations(id: string): Promise<BackupDestination[]> {
-  return parseBackupDestinations(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DESTINATIONS, { id }),
-  );
-}
-
 export async function rpcBackupMove(
   id: string,
   keys: readonly string[],
-  destDir: string,
+  folder: string,
   job: string,
 ): Promise<void> {
-  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, destDir, job });
+  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, folder, job });
 }
 
 export async function rpcBackupFollowRename(
@@ -1503,8 +1522,8 @@ export async function rpcBackupFollowRename(
   );
 }
 
-export async function rpcBackupSave(id: string, key: string): Promise<void> {
-  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, key });
+export async function rpcBackupPin(id: string, key: string): Promise<void> {
+  await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PIN, { id, key });
 }
 
 export async function rpcBackupRename(
@@ -1610,13 +1629,14 @@ export const rpcFolderSession: import("@upriv/shared").FolderListService["sessio
     import("@upriv/shared").SessionPick | null;
 
 export const overwriteService = {
-  async pick(folder: boolean) {
+  async pick(kind: ChosenKind) {
     const native = getUprivCoreNative();
     if (!native) throw new Error("Missing native picker");
-    const picked = await native.pickOriginals(folder);
+    const picked = await native.pickOriginals(kind === "folder");
     return picked.map(({ path, label, key }) => ({
       path,
       label,
+      kind,
       release: () => native.releaseOriginal(key),
     }));
   },

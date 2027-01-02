@@ -6,7 +6,6 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
   View,
   type ListRenderItem,
 } from "react-native";
@@ -16,7 +15,6 @@ import {
   createDraftForScratchSource,
   createDraftFromBackup,
   groupIdContainingVault,
-  normalizeStoredName,
   draggingGroupedVaultSourceGroupId as resolveDraggingGroupedVaultSourceGroupId,
   groupedVaultDragKey,
   isGroupedVaultDragKey,
@@ -38,10 +36,7 @@ import {
   reorderRootRows,
   resolveListDrop,
   resolveVaultDisplayStatus,
-  validateDisplayName,
-  vaultCanSaveBackupNow,
-  VAULT_DISPLAY_NAME_MAX_LENGTH,
-  GROUPED_VAULT_SORT_MODES,
+  vaultCanBackUpNow,
   vaultBlocksGroupInnerColumns,
   SORT_DIRECTION_ICON,
   SORT_MODE_ICON,
@@ -76,8 +71,9 @@ import { VaultInfoModal } from "@/features/vaults/info/VaultInfoModal";
 import { CreateVaultModal } from "@/features/vaults/create/CreateVaultModal";
 import { ExportVaultModal } from "@/features/vaults/list/ExportVaultModal";
 import { ImportIntoVaultModal } from "@/features/vaults/list/ImportIntoVaultModal";
+import { VaultGroupDeleteModal } from "./VaultGroupDeleteModal";
+import { VaultGroupSettingsModal } from "./VaultGroupSettingsModal";
 import { VaultGroupsModal } from "@/features/vaults/list/VaultGroupsModal";
-import { GroupedVaultPicker } from "@/features/vaults/list/GroupedVaultPicker";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { ResetWorkspaceModal } from "./ResetWorkspaceModal";
@@ -97,29 +93,17 @@ import { BehindFileManager, FileManagerLayer } from "@/features/vaults/file-mana
 import { UprivWordmark } from "@/components/brand/UprivWordmark";
 import { CenteredPanel } from "@/components/layout/CenteredPanel";
 import {
-  Button,
   Collapse,
   DropdownMenu,
   DropdownPanel,
   IconButton,
   MenuActionItem,
   MenuGroupLabel,
-  Modal,
-  ModalFooterActions,
   Toast,
 } from "@/components/ui";
-import {
-  FieldHint,
-  FieldLabel,
-  PolicyRadioOption,
-  SettingsAccordionSection,
-  SwitchRow,
-  IntegerInput,
-  ThemedInput,
-  DisplayNameFieldError,
-} from "@/components/settings";
-import { RadioGroup } from "@/components/settings/settingsFields";
+import {} from "@/components/settings";
 import { Icon } from "@/components/icons";
+import { Text, textRow } from "@/components/ui/Text";
 import { DropOverRing } from "./DropOverRing";
 import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
@@ -225,10 +209,8 @@ export function VaultListScreen() {
     setDataFolderOpen,
     dataFolderDirty,
     setDataFolderDirty,
-    groupsOpen,
     setGroupsOpen,
     groupsDirty,
-    setGroupsDirty,
     overwrite,
     logsOpen,
     setLogsOpen,
@@ -246,9 +228,7 @@ export function VaultListScreen() {
     createDraft,
     createStep,
     lifecycleRequest,
-    settingsVault,
     setSettingsVault,
-    settingsArea,
     setSettingsArea,
     exportVault,
     setExportVault,
@@ -272,21 +252,7 @@ export function VaultListScreen() {
     handleBackupMoveStop,
     dataFolderExportControls,
     setBackupsVault,
-    settingsGroup,
     setSettingsGroup,
-    groupDraftName,
-    setGroupDraftName,
-    groupDraftOrder,
-    setGroupDraftOrder,
-    groupDraftGroupedVaults,
-    setGroupDraftGroupedVaults,
-    groupDraftGroupedVaultSort,
-    setGroupDraftGroupedVaultSort,
-    groupDraftGroupedVaultSortDirection,
-    setGroupDraftGroupedVaultSortDirection,
-    groupDraftHidden,
-    setGroupDraftHidden,
-    deleteGroup,
     setDeleteGroup,
     insets,
     appHeaderHeight,
@@ -294,7 +260,6 @@ export function VaultListScreen() {
     sortMode,
     sortDirection,
     viewMode,
-    showHidden,
     searchActive,
     vaultListShowDrag,
     showHeaderMore,
@@ -317,24 +282,13 @@ export function VaultListScreen() {
     stopRowWork,
     rebuildFromUnlock,
     passwordJob,
-    passwordOutcome,
-    changePassword,
-    finishPasswordChange,
-    stopPasswordChange,
     kdfJob,
-    kdfOutcome,
-    changeKdf,
-    stopKdfChange,
     storageJob,
-    storageOutcome,
-    changeStorage,
-    stopStorageChange,
     deleteVault,
     deleteQueue,
     enqueueVaultDelete,
     cancelDelete,
     handleDeleteWork,
-    followBackups,
     stopBackupsFollow,
     deleteNow,
     backupDeleteAllowed,
@@ -354,8 +308,6 @@ export function VaultListScreen() {
     blockColumns,
     listData,
     blockCellWidth,
-    dropLateGroupList,
-    groupSave,
     groupDelete,
     applyListedIfCurrent,
     runGroupChange,
@@ -363,13 +315,12 @@ export function VaultListScreen() {
     persistDataFolderOrders,
     assignVaultToGroupByDrag,
     ungroupVaultFromGroup,
-    handleCreateGroup,
-    handleCommitGroupAssignment,
     vaultsRef,
-    handleVaultSettingsSaved,
-    handlePersistBusyChange,
     handleCreateVault,
     vaultGroupService,
+    vaultSettings,
+    groupsModal,
+    groupSettings,
     groupsUnavailable,
   } = useVaultListScreen();
   const armingDismiss = useRowArmingDismiss();
@@ -716,16 +667,6 @@ export function VaultListScreen() {
     });
   };
 
-  const openGroupSettings = (group: VaultGroup) => {
-    setSettingsGroup(group);
-    setGroupDraftName(group.displayName);
-    setGroupDraftOrder(group.order);
-    setGroupDraftGroupedVaults([...group.vaults]);
-    setGroupDraftGroupedVaultSort(group.vaultSort);
-    setGroupDraftGroupedVaultSortDirection(group.vaultSortDirection);
-    setGroupDraftHidden(group.hidden);
-  };
-
   const renderUngroupDrop = (groupId: string, opts?: { fullWidth?: boolean }) => {
     const dropKey = listUngroupDragKey(groupId);
     const active = isUngroupDropKey(dragOverId) && dragOverId === dropKey;
@@ -812,7 +753,7 @@ export function VaultListScreen() {
           <Pressable
             style={[styles.rowPress, { paddingVertical: rowPaddingY }]}
             onPress={() => toggleGroupCollapsed(pack.group)}
-            onLongPress={showGroupSettings ? () => openGroupSettings(pack.group) : undefined}
+            onLongPress={showGroupSettings ? () => setSettingsGroup(pack.group) : undefined}
             accessibilityRole="button"
             accessibilityState={{ expanded: childrenVisible }}
             accessibilityLabel={pack.group.displayName}
@@ -861,7 +802,7 @@ export function VaultListScreen() {
                     id: "settings",
                     icon: "settings",
                     label: t("vault.group.settings.title"),
-                    onSelect: () => openGroupSettings(pack.group),
+                    onSelect: () => setSettingsGroup(pack.group),
                   },
                   {
                     id: "delete",
@@ -1433,36 +1374,7 @@ export function VaultListScreen() {
         onReject={lifecycle.onFolderConfirmReject}
       />
 
-      <VaultSettingsModal
-        vault={settingsVault}
-        area={settingsArea}
-        open={settingsVault !== null && settingsArea !== null}
-        onClose={() => {
-          setSettingsVault(null);
-          setSettingsArea(null);
-        }}
-        pipelineListStatus={pipelineStatus}
-        showToast={show}
-        passwordJob={passwordJob}
-        passwordOutcome={passwordOutcome}
-        onChangePassword={changePassword}
-        onFinishPasswordChange={finishPasswordChange}
-        onStopPasswordChange={stopPasswordChange}
-        kdfJob={kdfJob}
-        kdfOutcome={kdfOutcome}
-        onChangeKdf={changeKdf}
-        onStopKdfChange={stopKdfChange}
-        storageJob={storageJob}
-        storageOutcome={storageOutcome}
-        onChangeStorage={changeStorage}
-        onStopStorageChange={stopStorageChange}
-        groups={groups}
-        takenNames={takenNames}
-        onCommitGroupAssignment={handleCommitGroupAssignment}
-        onPersistBusyChange={handlePersistBusyChange}
-        onSaved={handleVaultSettingsSaved}
-        onRenamed={followBackups}
-      />
+      <VaultSettingsModal {...vaultSettings} pipeline={pipelineStatus} />
 
       <ResetWorkspaceModal
         vault={resetWorkspaceVault}
@@ -1499,204 +1411,17 @@ export function VaultListScreen() {
 
       <ImportIntoVaultModal {...importIntoWindow} pipelineListStatus={pipelineStatus} />
 
-      {/* Delete group, the last entry of the group's Settings menu. */}
-      <Modal
-        open={deleteGroup !== null}
-        title={t("vault.group.settings.delete")}
-        titleIcon="trash"
-        contextTitle={deleteGroup?.displayName}
-        panelClassName="max-w-md"
-        onClose={() => setDeleteGroup(null)}
-        footer={
-          <View style={styles.footerCol}>
-            {groupDelete.failure ? (
-              <Text
-                accessibilityRole="alert"
-                style={[typography.caption, { color: colors.onErrorContainer }]}
-              >
-                {groupDelete.failure}
-              </Text>
-            ) : null}
-            <ModalFooterActions layout="dialog">
-              <Button
-                label={t("action.cancel")}
-                variant="ghost"
-                onPress={() => setDeleteGroup(null)}
-              />
-              <Button
-                label={t("vault.group.settings.delete")}
-                variant="danger"
-                disabled={!deleteGroup || groupDelete.busy}
-                onPress={() => {
-                  if (!deleteGroup) return;
-                  groupDelete.run(
-                    () =>
-                      runGroupChange(
-                        async (generation) => {
-                          await vaultGroupService.delete(deleteGroup.id);
-                          await applyListedIfCurrent(generation);
-                        },
-                        { notify: false },
-                      ),
-                    t("toast.group_deleted", { name: deleteGroup.displayName }),
-                  );
-                }}
-              />
-            </ModalFooterActions>
-          </View>
-        }
-      >
-        <Text style={typography.bodyMuted}>{t("vault.group.settings.delete_confirm")}</Text>
-      </Modal>
-
-      {/* Group settings, the first entry of the group's Settings menu. */}
-      <Modal
-        open={settingsGroup !== null}
-        title={t("vault.group.settings.title")}
-        titleIcon="layers"
-        contextTitle={settingsGroup?.displayName}
-        panelClassName="max-w-3xl"
-        onClose={() => setSettingsGroup(null)}
-        footer={
-          <View style={styles.footerCol}>
-            {groupSave.failure ? (
-              <Text
-                accessibilityRole="alert"
-                style={[typography.caption, { color: colors.onErrorContainer }]}
-              >
-                {groupSave.failure}
-              </Text>
-            ) : null}
-            <ModalFooterActions layout="dialog">
-              <Button
-                label={t("action.cancel")}
-                variant="ghost"
-                onPress={() => setSettingsGroup(null)}
-              />
-              <Button
-                label={t("vault.group.settings.save")}
-                variant="primary"
-                disabled={groupSave.busy || validateDisplayName(groupDraftName) !== null}
-                onPress={() => {
-                  if (!settingsGroup) return;
-                  const name = normalizeStoredName(groupDraftName);
-                  groupSave.run(
-                    () =>
-                      runGroupChange(
-                        async (generation) => {
-                          await vaultGroupService.update({
-                            id: settingsGroup.id,
-                            displayName: name,
-                            order: groupDraftOrder,
-                            vaults: groupDraftGroupedVaults,
-                            vaultSort: groupDraftGroupedVaultSort,
-                            vaultSortDirection: groupDraftGroupedVaultSortDirection,
-                            hidden: groupDraftHidden,
-                          });
-                          await applyListedIfCurrent(generation);
-                        },
-                        { notify: false },
-                      ),
-                    t("toast.group_saved", { name }),
-                  );
-                }}
-              />
-            </ModalFooterActions>
-          </View>
-        }
-      >
-        <View style={{ gap: spacing.sm }}>
-          <SettingsAccordionSection title={t("vault.group.settings.section_general")} defaultOpen>
-            <FieldLabel>{t("vault.group.settings.rename")}</FieldLabel>
-            <ThemedInput
-              value={groupDraftName}
-              maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
-              autoCorrect={false}
-              spellCheck={false}
-              onChangeText={setGroupDraftName}
-              style={styles.groupInput}
-            />
-            <DisplayNameFieldError name={groupDraftName} />
-            <FieldLabel>{t("vault.group.settings.order")}</FieldLabel>
-            <FieldHint>{t("vault.group.settings.order_help")}</FieldHint>
-            <IntegerInput
-              min={0}
-              value={groupDraftOrder}
-              onChange={setGroupDraftOrder}
-              style={styles.groupInput}
-            />
-            <FieldLabel>{t("vault.list.sort.by_label")}</FieldLabel>
-            <FieldHint>{t("vault.group.settings.vault_sort_help")}</FieldHint>
-            <RadioGroup>
-              {GROUPED_VAULT_SORT_MODES.map((mode) => (
-                <PolicyRadioOption
-                  key={mode}
-                  value={mode}
-                  checked={groupDraftGroupedVaultSort === mode}
-                  title={t(`vault.list.sort.mode.${mode}` as I18nKey)}
-                  icon={
-                    <Icon name={SORT_MODE_ICON[mode]} size={18} color={colors.onSurfaceVariant} />
-                  }
-                  badge={mode === "order" ? "default" : undefined}
-                  onSelect={() => setGroupDraftGroupedVaultSort(mode)}
-                />
-              ))}
-            </RadioGroup>
-            <FieldLabel>{t("vault.list.sort.direction_label")}</FieldLabel>
-            <RadioGroup>
-              {SORT_DIRS.map((direction) => (
-                <PolicyRadioOption
-                  key={direction}
-                  value={direction}
-                  checked={groupDraftGroupedVaultSortDirection === direction}
-                  title={t(`vault.list.sort.direction.${direction}` as I18nKey)}
-                  icon={
-                    <Icon
-                      name={SORT_DIRECTION_ICON[direction]}
-                      size={18}
-                      color={colors.onSurfaceVariant}
-                    />
-                  }
-                  badge={direction === "asc" ? "default" : undefined}
-                  onSelect={() => setGroupDraftGroupedVaultSortDirection(direction)}
-                />
-              ))}
-            </RadioGroup>
-            <SwitchRow
-              label={t("vault.group.settings.hidden")}
-              hint={t("vault.group.settings.hidden_help")}
-              value={groupDraftHidden}
-              onValueChange={setGroupDraftHidden}
-              disabled={groupSave.busy}
-            />
-          </SettingsAccordionSection>
-
-          <SettingsAccordionSection title={t("vault.group.settings.section_vaults")}>
-            <Text style={typography.caption}>{t("vault.group.settings.vaults_help")}</Text>
-            <GroupedVaultPicker
-              vaults={visibleVaults}
-              groups={groups}
-              excludeGroupId={settingsGroup?.id}
-              includeHidden={showHidden}
-              selectedIds={groupDraftGroupedVaults}
-              onToggle={(vaultId) => {
-                setGroupDraftGroupedVaults((prev) =>
-                  prev.includes(vaultId) ? prev.filter((id) => id !== vaultId) : [...prev, vaultId],
-                );
-              }}
-            />
-          </SettingsAccordionSection>
-        </View>
-      </Modal>
+      <VaultGroupDeleteModal {...groupDelete} />
+      <VaultGroupSettingsModal {...groupSettings} />
 
       <VaultBackupsModal
         vault={backupsVault}
         open={backupsVault !== null}
-        canSaveNow={backupsVault !== null && vaultCanSaveBackupNow(backupsVault, pipelineStatus)}
-        saveJob={backupWriteJob}
+        canBackUpNow={backupsVault !== null && vaultCanBackUpNow(backupsVault, pipelineStatus)}
+        backupJob={backupWriteJob}
         closeBackup={backupCloseBackup}
-        onSaveNow={handleBackupWriteNow}
-        onStopSave={backupWriteStop}
+        onBackUpNow={handleBackupWriteNow}
+        onStopBackup={backupWriteStop}
         onStopCloseBackup={handleCloseBackupStop}
         changeBackup={backupChangeBackup}
         onStopChangeBackup={handleChangeBackupStop}
@@ -1747,17 +1472,7 @@ export function VaultListScreen() {
           vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId
         }
       />
-      <VaultGroupsModal
-        open={groupsOpen}
-        vaults={visibleVaults}
-        groups={groups}
-        includeHidden={showHidden}
-        onCreateGroup={handleCreateGroup}
-        onNotice={show}
-        onBusyTimeout={dropLateGroupList}
-        onClose={() => setGroupsOpen(false)}
-        onDirtyChange={setGroupsDirty}
-      />
+      <VaultGroupsModal {...groupsModal} />
       <DataFolderModal
         canDeleteDataFolder={canDeleteDataFolder}
         open={dataFolderOpen}
@@ -2020,15 +1735,10 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontWeight: "600",
   },
-  groupInput: {
-    marginTop: spacing.sm,
-  },
-  footerCol: { gap: spacing.sm },
-  memberPick: { paddingVertical: spacing.sm },
   blockRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   blockCellFill: { flex: 1, minWidth: 0 },
   rowText: { flex: 1, gap: 4, minWidth: 0 },
-  groupTitleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  groupTitleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, ...textRow },
   groupTitle: { flexShrink: 1, minWidth: 0 },
   rowTitle: { fontWeight: "600" },
 });

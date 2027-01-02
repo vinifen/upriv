@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
+import { Pressable, StyleSheet, type TextInput, View } from "react-native";
 import {
   mixHex,
   POLICY_RADIO_BADGE_I18N,
   policyRadioBadgeList,
   type PolicyRadioBadge,
 } from "@upriv/shared";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";
@@ -25,7 +26,8 @@ interface PolicyRadioOptionProps {
   title: string;
   /** Optional leading icon (sits before the title). */
   icon?: ReactNode;
-  description?: string;
+  /** A line under the title, or the skeleton of one on its way. */
+  description?: ReactNode;
   disabled?: boolean;
   /** Gray, still selectable. The file manager folder inside can stay locked. */
   muted?: boolean;
@@ -216,7 +218,9 @@ export function PolicyRadioOption({
                   );
                 })}
               </View>
-              {description ? (
+              {typeof description !== "string" ? (
+                description
+              ) : description ? (
                 <Text
                   style={[
                     typography.caption,

@@ -13,7 +13,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
@@ -26,6 +25,7 @@ import { useTranslation } from "@/i18n";
 import { isTriggerOccluded, placeAnchoredMenu } from "@upriv/shared";
 import { useDropdownOverlay } from "./DropdownOverlayHost";
 import { ScrimDismiss } from "./ScrimDismiss";
+import { Text } from "./Text";
 import { settledHeight } from "./settledHeight";
 
 export type SelectOptionTone = "default" | "muted" | "danger";
@@ -49,7 +49,7 @@ interface SelectProps<T extends string | number> {
   /** Accessible name when the visible label is elsewhere. */
   title?: string;
   accessibilityLabel?: string;
-  /** Visual density — `sm` for compact header locale pickers. */
+  /** `sm` is as wide as its widest option, and sits at the right of its row. */
   size?: "sm" | "md";
 }
 
@@ -62,6 +62,8 @@ interface AnchorRect {
 
 const FALLBACK_TRIGGER_W = 160;
 const FALLBACK_TRIGGER_H = 44;
+/** The chevron of a compact trigger. */
+const CHEVRON_SM = 14;
 const PANEL_HEIGHT_ESTIMATE = 240;
 const EDGE = 8;
 
@@ -109,11 +111,11 @@ export function Select<T extends string | number>({
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<AnchorRect | null>(null);
-  const [contentH, setContentH] = useState(0);
+  /** How much room the open menu's options take: it stays unseen until they are measured. */
+  const [content, setContent] = useState<{ width: number; height: number } | null>(null);
   const [menuSide, setMenuSide] = useState<"below" | "above">("below");
-  /** Compact trigger min width = widest option (desktop invisible sizers). */
-  const [smMinWidth, setSmMinWidth] = useState(0);
-  const optionWidths = useRef(new Map<string, number>());
+  /** How wide each text a compact trigger may show is, so it never changes width with its choice. */
+  const [textWidths, setTextWidths] = useState<Readonly<Record<string, number>>>({});
   openRef.current = open;
 
   const selectedOption = useMemo(
@@ -132,7 +134,7 @@ export function Select<T extends string | number>({
     openGen.current += 1;
     setOpen(false);
     setAnchor(null);
-    setContentH(0);
+    setContent(null);
     setMenuSide("below");
   }, []);
 
@@ -251,13 +253,13 @@ export function Select<T extends string | number>({
 
     const paddingTop = Math.max(insets.top, EDGE);
     const paddingBottom = Math.max(insets.bottom, EDGE);
+    // As wide as the trigger, so both read as one control, or as the widest option.
     const maxPanelW = Math.max(1, winW - EDGE * 2);
-    // Match trigger width (desktop `matchTriggerWidth`) so CTA + menu read as one control.
-    const panelWidth = Math.min(maxPanelW, Math.max(1, anchor.width));
+    const panelWidth = Math.min(maxPanelW, Math.max(1, anchor.width, content?.width ?? 0));
     const placed = placeAnchoredMenu({
       anchor,
       panelWidth,
-      panelHeight: contentH > 0 ? contentH : PANEL_HEIGHT_ESTIMATE,
+      panelHeight: content?.height ?? PANEL_HEIGHT_ESTIMATE,
       viewport: { width: winW, height: winH },
       padding: {
         top: paddingTop,
@@ -271,9 +273,20 @@ export function Select<T extends string | number>({
     setMenuSide(placed.side);
 
     const below = placed.side === "below";
-    const needsScroll = contentH > placed.maxHeight + 1;
-    const radius = radii.md;
+    const needsScroll = content !== null && content.height > placed.maxHeight + 1;
     const shadowPad = 22;
+    // Square where it meets the trigger, round where it goes past it.
+    const pastLeft = placed.left < anchor.x - 1;
+    const pastRight = placed.left + panelWidth > anchor.x + anchor.width + 1;
+    const corners = {
+      borderTopLeftRadius: below && !pastLeft ? 0 : radii.md,
+      borderTopRightRadius: below && !pastRight ? 0 : radii.md,
+      borderBottomLeftRadius: below || pastLeft ? radii.md : 0,
+      borderBottomRightRadius: below || pastRight ? radii.md : 0,
+    };
+    const panelSize = content
+      ? { width: panelWidth }
+      : { minWidth: panelWidth, maxWidth: maxPanelW };
 
     const node = (
       <View key={listId} style={styles.overlay}>
@@ -286,8 +299,7 @@ export function Select<T extends string | number>({
             zIndex: 1,
             top: below ? placed.top : placed.top - shadowPad,
             left: placed.left - shadowPad,
-            width: panelWidth + shadowPad * 2,
-            overflow: contentH > 0 ? "hidden" : "visible",
+            overflow: content ? "hidden" : "visible",
             paddingTop: below ? 0 : shadowPad,
             paddingBottom: below ? shadowPad : 0,
             paddingHorizontal: shadowPad,
@@ -298,35 +310,19 @@ export function Select<T extends string | number>({
             accessibilityLabel={name}
             style={[
               styles.panel,
+              corners,
+              panelSize,
               {
-                width: panelWidth,
                 backgroundColor: fill,
-                opacity: contentH > 0 ? 1 : 0,
-                borderTopLeftRadius: below ? 0 : radius,
-                borderTopRightRadius: below ? 0 : radius,
-                borderBottomLeftRadius: below ? radius : 0,
-                borderBottomRightRadius: below ? radius : 0,
+                opacity: content ? 1 : 0,
                 boxShadow: below
                   ? "0 12px 24px -4px rgba(0,0,0,0.40)"
                   : "0 -12px 24px -4px rgba(0,0,0,0.40)",
-                ...(contentH === 0
-                  ? null
-                  : needsScroll
-                    ? { height: placed.maxHeight }
-                    : { height: contentH }),
+                height: needsScroll ? placed.maxHeight : content?.height,
               },
             ]}
           >
-            <View
-              style={{
-                overflow: "hidden",
-                borderTopLeftRadius: below ? 0 : radius,
-                borderTopRightRadius: below ? 0 : radius,
-                borderBottomLeftRadius: below ? radius : 0,
-                borderBottomRightRadius: below ? radius : 0,
-                ...(needsScroll ? { flex: 1 } : null),
-              }}
-            >
+            <View style={[corners, { overflow: "hidden" }, needsScroll ? { flex: 1 } : null]}>
               {needsScroll ? (
                 <ScrollView
                   bounces={false}
@@ -353,8 +349,15 @@ export function Select<T extends string | number>({
                 <View
                   style={styles.menu}
                   onLayout={(event) => {
-                    const next = Math.round(event.nativeEvent.layout.height);
-                    if (next > 0) setContentH((current) => settledHeight(current, next));
+                    const { layout } = event.nativeEvent;
+                    const width = Math.ceil(layout.width);
+                    const height = Math.round(layout.height);
+                    if (height === 0) return;
+                    setContent((current) => {
+                      if (!current) return { width, height };
+                      const settled = settledHeight(current.height, height);
+                      return settled === current.height ? current : { ...current, height: settled };
+                    });
                   }}
                 >
                   {options.map((opt) => (
@@ -381,7 +384,7 @@ export function Select<T extends string | number>({
     close,
     colors,
     compact,
-    contentH,
+    content,
     fill,
     hover,
     insets.bottom,
@@ -401,21 +404,10 @@ export function Select<T extends string | number>({
 
   useEffect(() => () => setOverlay(null, listId), [listId, setOverlay]);
 
-  const onOptionSizerLayout = useCallback((key: string, labelWidth: number) => {
-    optionWidths.current.set(key, labelWidth);
-    let widest = 0;
-    for (const w of optionWidths.current.values()) {
-      if (w > widest) widest = w;
-    }
-    // padding + gap + chevron — keep CTA and menu the same width.
-    const next = Math.ceil(widest + spacing.md * 2 + spacing.sm + 14);
-    setSmMinWidth((current) => (current === next ? current : next));
-  }, []);
-
-  useEffect(() => {
-    optionWidths.current.clear();
-    setSmMinWidth(0);
-  }, [options]);
+  const shown = triggerLabel ?? selected;
+  const sizerTexts = compact ? [...new Set([shown, ...options.map((option) => option.label)])] : [];
+  const widestText = Math.max(0, ...sizerTexts.map((text) => textWidths[text] ?? 0));
+  const compactMinWidth = Math.ceil(widestText + spacing.md * 2 + spacing.sm + CHEVRON_SM);
 
   return (
     <View style={compact ? styles.wrapSm : styles.wrap}>
@@ -436,15 +428,18 @@ export function Select<T extends string | number>({
           pointerEvents="none"
           importantForAccessibility="no-hide-descendants"
         >
-          {options.map((option) => (
+          {sizerTexts.map((text) => (
             <Text
-              key={`sizer-${String(option.value)}`}
+              key={text}
               style={[typography.caption, styles.sizerText]}
               onLayout={(event) => {
-                onOptionSizerLayout(String(option.value), event.nativeEvent.layout.width);
+                const { width } = event.nativeEvent.layout;
+                setTextWidths((current) =>
+                  current[text] === width ? current : { ...current, [text]: width },
+                );
               }}
             >
-              {option.label}
+              {text}
             </Text>
           ))}
         </View>
@@ -462,7 +457,7 @@ export function Select<T extends string | number>({
           style={({ pressed }) => [
             styles.control,
             compact ? styles.controlSm : styles.controlMd,
-            compact && smMinWidth > 0 ? { minWidth: smMinWidth } : null,
+            compact ? { minWidth: compactMinWidth } : null,
             {
               backgroundColor: fill,
               opacity: disabled ? 0.6 : pressed ? 0.85 : 1,
@@ -483,9 +478,13 @@ export function Select<T extends string | number>({
             ]}
             numberOfLines={1}
           >
-            {triggerLabel ?? selected}
+            {shown}
           </Text>
-          <Icon name="chevron-down" size={compact ? 14 : 18} color={colors.onSurfaceVariant} />
+          <Icon
+            name="chevron-down"
+            size={compact ? CHEVRON_SM : 18}
+            color={colors.onSurfaceVariant}
+          />
         </Pressable>
       </View>
     </View>
@@ -523,7 +522,9 @@ function SelectOptionRow<T extends string | number>({
             color: optionColor(option.tone, colors),
             fontWeight: selected ? "600" : "400",
             includeFontPadding: false,
-            flex: 1,
+            // Its own width counts while the menu finds how wide its options are.
+            flexGrow: 1,
+            flexShrink: 1,
           },
         ]}
         numberOfLines={1}
@@ -543,7 +544,7 @@ function SelectOptionRow<T extends string | number>({
 
 const styles = StyleSheet.create({
   wrap: { gap: spacing.sm, alignSelf: "stretch" },
-  /** Header locale pickers — hug widest option; menu matches trigger. */
+  /** Hugs its widest option. */
   wrapSm: { alignSelf: "flex-start", maxWidth: 256, flexShrink: 0 },
   triggerWrap: { alignSelf: "stretch" },
   triggerWrapSm: { alignSelf: "flex-start" },
@@ -582,7 +583,8 @@ const styles = StyleSheet.create({
     paddingRight: spacing.md,
   },
   valueMd: { flex: 1, minWidth: 0 },
-  valueSm: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  /** The margin takes the room left, so the trigger hugs its texts and the chevron stays at its end. */
+  valueSm: { flexShrink: 1, minWidth: 0, marginRight: "auto" },
   overlay: { flex: 1, pointerEvents: "box-none" },
   panel: {
     overflow: "visible",

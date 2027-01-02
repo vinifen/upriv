@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { getUprivMediaView, type UprivMediaViewHandle } from "upriv-core";
 import { fileBaseName, vaultFileLanguageFromPath } from "@upriv/shared";
 import { useElapsed, usePlaybackActivity } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { subscribeLeaveFullscreen } from "@/lib/fullscreen";
 import { noteIdleActivity } from "@/lib/idleActivity";
@@ -189,7 +190,7 @@ export function MediaPane({
           <View style={styles.cover} pointerEvents="none" accessibilityLiveRegion="polite">
             <ActivityIndicator size="small" color={colors.accent} />
             <Text style={[typography.body, muted]}>
-              {t("modal.file_manager.media.loading", { name })}
+              {t("modal.file_manager.viewer.loading", { name })}
             </Text>
           </View>
         ) : null}

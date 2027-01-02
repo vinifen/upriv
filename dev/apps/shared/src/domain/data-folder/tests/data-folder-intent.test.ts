@@ -38,7 +38,7 @@ describe("dataFolderGate", () => {
     expect(dataFolderGate({ ...base, mayWait: true })).toEqual({
       blocksPrimary: false,
       attention: false,
-      confirmNotes: [{ key: "modal.data_folder.apply_confirm_note.away", params: { folder } }],
+      notes: [{ key: "modal.data_folder.apply_confirm_note.away", params: { folder } }],
     });
     // One that answers and refuses is no drive to wait for.
     const refused = { ...status, state: "no_permission" as const };
@@ -47,14 +47,15 @@ describe("dataFolderGate", () => {
 
   it("never says a phone's Default is new, since it reads as empty until Documents is confirmed", () => {
     const base = { switching: true, status: ok("empty"), folder: "Documents/Upriv" };
-    for (const [primaryAction, key] of [
-      ["continue", "modal.data_folder_gate.continue_confirm_note.phone_default"],
-      ["apply", "modal.data_folder.apply_confirm_note.phone_default"],
-    ] as const) {
-      expect(dataFolderGate({ ...base, primaryAction, phoneDefault: true }).confirmNotes).toEqual([
-        { key, params: { folder: "Documents/Upriv" } },
-      ]);
-    }
+    const gate = (primaryAction: "continue" | "apply") =>
+      dataFolderGate({ ...base, primaryAction, phoneDefault: true });
+    expect(gate("continue")).toEqual(DATA_FOLDER_CHOICE_GATE_IDLE);
+    expect(gate("apply").notes).toEqual([
+      {
+        key: "modal.data_folder.apply_confirm_note.phone_default",
+        params: { folder: "Documents/Upriv" },
+      },
+    ]);
   });
 
   it("holds a folder that answers without the data folder Upriv made there", () => {
@@ -87,21 +88,18 @@ describe("dataFolderGate", () => {
     const folder = "/mnt/usb/Upriv";
     expect(dataFolderGate({ switching: true, status: ok("empty"), folder })).toMatchObject({
       blocksPrimary: false,
-      confirmNotes: [
-        { key: "modal.data_folder_gate.continue_confirm_note.create", params: { folder } },
-      ],
+      notes: [{ key: "modal.data_folder_gate.continue_note.create", params: { folder } }],
     });
     expect(
       dataFolderGate({ switching: true, status: ok("empty"), folder, primaryAction: "apply" })
-        .confirmNotes,
+        .notes,
     ).toEqual([{ key: "modal.data_folder.apply_confirm_note.create", params: { folder } }]);
     const made = { ...ok("empty"), lands: { inside: "Upriv", newFolder: true, others: 0 } };
-    expect(dataFolderGate({ switching: true, status: made, folder }).confirmNotes).toEqual([
-      { key: "modal.data_folder_gate.continue_confirm_note.create_folder", params: { folder } },
+    expect(dataFolderGate({ switching: true, status: made, folder }).notes).toEqual([
+      { key: "modal.data_folder_gate.continue_note.create_folder", params: { folder } },
     ]);
     expect(
-      dataFolderGate({ switching: true, status: made, folder, primaryAction: "apply" })
-        .confirmNotes,
+      dataFolderGate({ switching: true, status: made, folder, primaryAction: "apply" }).notes,
     ).toEqual([{ key: "modal.data_folder.apply_confirm_note.create_folder", params: { folder } }]);
   });
 
@@ -120,7 +118,7 @@ describe("dataFolderGate", () => {
     ).toEqual({
       blocksPrimary: false,
       attention: false,
-      confirmNotes: [
+      notes: [
         { key: "modal.data_folder.apply_confirm_note.open", params: { folder: "/mnt/usb/Upriv" } },
       ],
     });

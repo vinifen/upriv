@@ -1,16 +1,19 @@
 //! Folder list RPCs: the status of a row of any list, where an unlock would
 //! put a vault's files, an encrypted vault's unlocked folder after its open,
 //! the phone trees this device's rows name, a plain-text record the person
-//! forgets, a backup's name and folder, and a list's choice for this run.
+//! forgets, the folders of a vault's backups and what each holds, a backup's
+//! name and folder, and a list's choice for this run.
 
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 use upriv_core::folder_list::session::{list_pick, set_list_pick, Pick};
 use upriv_core::folder_list::ListKind;
 use upriv_core::{
-    attach_unlocked_folder_with_decision, data_folder_status, device_trees, folder_status,
-    forget_backup_folder, plain_record_forget, rename_backup, unlocked_destination,
-    unlocked_folder_info, AttachDecision, PlainRecordTarget, StatusList, VaultStorageMode,
+    attach_unlocked_folder_with_decision, backup_folder_in_use as folder_in_use,
+    backup_folder_list as list_folder, backup_folders as known_folders, data_folder_status,
+    device_trees, folder_status, forget_backup_folder, plain_record_forget, rename_backup,
+    unlocked_destination, unlocked_folder_info, AttachDecision, PlainRecordTarget, StatusList,
+    VaultStorageMode,
 };
 
 use super::{err, map_core_err, ok, require_data_folder, RpcResponse};
@@ -214,6 +217,56 @@ pub(super) fn backup_rename(params: Value) -> RpcResponse {
 struct BackupFolderParams {
     id: String,
     folder: String,
+}
+
+/// The folders of a vault's backups, in the order the Backups window shows
+/// them, and the order a backup tries this device's. No drive is asked.
+pub(super) fn backup_folders(params: Value) -> RpcResponse {
+    let parsed: VaultIdParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match known_folders(&root, parsed.id.trim()) {
+        Ok(folders) => ok(json!(folders)),
+        Err(error) => map_core_err(error),
+    }
+}
+
+/// The folder the vault's next backup goes to, each one before it asked
+/// within its own limit.
+pub(super) fn backup_folder_in_use(params: Value) -> RpcResponse {
+    let parsed: VaultIdParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match folder_in_use(&root, parsed.id.trim()) {
+        Ok(in_use) => ok(json!(in_use)),
+        Err(error) => map_core_err(error),
+    }
+}
+
+/// The backups one folder holds, asked within its own limit.
+pub(super) fn backup_folder_list(params: Value) -> RpcResponse {
+    let parsed: BackupFolderParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match list_folder(&root, parsed.id.trim(), parsed.folder.trim()) {
+        Ok(listing) => ok(json!(listing)),
+        Err(error) => map_core_err(error),
+    }
 }
 
 pub(super) fn backup_folder_forget(params: Value) -> RpcResponse {

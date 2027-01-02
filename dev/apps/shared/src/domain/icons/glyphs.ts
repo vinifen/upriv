@@ -232,6 +232,7 @@ export const ICON_GLYPHS: Record<IconName, readonly IconShape[]> = {
     p("M12 20h9", round),
     p("M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z", roundJoin),
   ],
+  pin: [p("M8 4h8M9.5 4v5.5L7 13v2h10v-2l-2.5-3.5V4", roundJoin), p("M12 15v5", round)],
   plaintext: [
     p("M8 4h6l4 4v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", {
       strokeWidth: 1.75,

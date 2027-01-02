@@ -20,6 +20,7 @@ import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
   DATA_FOLDER_LIST,
+  DEFAULT_BACKUP_FOLDER,
   DEFAULT_KDF_COST,
   VAULT_BACKUP_LIST,
   VAULT_UNLOCKED_LIST,
@@ -42,8 +43,8 @@ import {
   type DeviceGroups,
   type DeviceInfo,
   type DeviceRegistry,
+  type BackupFolder,
   type VaultBackupEntry,
-  type VaultBackupListing,
   type VaultListItem,
   type VaultPipelineError as VaultPipelineErrorType,
   type VaultRenameResult,
@@ -160,10 +161,10 @@ function mockBackup(
   vaultId: string,
   stamp: string,
   sizeBytes: number,
-  saved = false,
+  pinned = false,
 ): VaultBackupEntry {
   const fileName = `${stamp}-${vaultId}.zip`;
-  const place = `${saved ? "saves" : "rotating"}/${fileName}`;
+  const place = `${pinned ? "saves" : "rotating"}/${fileName}`;
   return {
     key: `data/${place}`,
     stamp,
@@ -172,7 +173,7 @@ function mockBackup(
     vaultId,
     createdAt: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}.000Z`,
     sizeBytes,
-    saved,
+    pinned,
     path: `${MOCK_DATA_FOLDER_URI}/upriv-backups/${vaultId}/${place}`,
     weakerUnlock: false,
     strongerUnlock: false,
@@ -190,22 +191,14 @@ const MOCK_BACKUPS: Record<string, VaultBackupEntry[]> = {
   "work-documents": [mockBackup("work-documents", "20260602080000", 256_000)],
 };
 
-/** A vault's backups, all in the data folder's section. */
-function mockBackupListing(vaultId: string): VaultBackupListing {
+/** The one folder of a vault's backups: the default one. */
+function mockBackupFolder(vaultId: string): BackupFolder {
   return {
-    sections: [
-      {
-        folder: "data",
-        kind: "default",
-        path: `${MOCK_DATA_FOLDER_URI}/upriv-backups/${vaultId}`,
-        device: null,
-        status: "ok",
-        entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
-        deleting: [],
-        tooNewCount: 0,
-        unreadableCount: 0,
-      },
-    ],
+    folder: DEFAULT_BACKUP_FOLDER,
+    path: `${MOCK_DATA_FOLDER_URI}/upriv-backups/${vaultId}`,
+    name: "",
+    device: null,
+    recorded: true,
   };
 }
 
@@ -408,6 +401,9 @@ export function createMobileMockServices(): AppServices {
         return { vault: item, ...parseCreateEnding({}) };
       },
       async importInto() {
+        throw new RpcError("not_implemented", "mock: import into a vault is not implemented");
+      },
+      async pickImportItems() {
         throw new RpcError("not_implemented", "mock: import into a vault is not implemented");
       },
       async diskUsage() {
@@ -757,8 +753,36 @@ export function createMobileMockServices(): AppServices {
     },
 
     backups: {
-      async listBackups(vaultId) {
-        return mockBackupListing(vaultId);
+      async folders(vaultId) {
+        return { folders: [mockBackupFolder(vaultId)], order: [DEFAULT_BACKUP_FOLDER] };
+      },
+      async folderInUse() {
+        return { folder: DEFAULT_BACKUP_FOLDER, status: "ok" };
+      },
+      async listFolder(vaultId, folder) {
+        return {
+          folder,
+          path: mockBackupFolder(vaultId).path,
+          name: "",
+          status: "ok",
+          entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
+          deleting: [],
+          tooNewCount: 0,
+          unreadableCount: 0,
+        };
+      },
+      async preview(target) {
+        return ("id" in target ? [target.id] : Object.keys(MOCK_BACKUPS)).map((vault) => {
+          const entries = MOCK_BACKUPS[vault] ?? [];
+          return {
+            vault,
+            path: mockBackupFolder(vault).path,
+            active: true,
+            availability: "ready",
+            count: entries.length,
+            bytes: entries.reduce((sum, entry) => sum + entry.sizeBytes, 0),
+          };
+        });
       },
       // A mock backup has no bytes to overwrite: the delete removes it at once, in every mode.
       async deleteBackups(vaultId, { keys }) {
@@ -767,7 +791,7 @@ export function createMobileMockServices(): AppServices {
         MOCK_BACKUPS[vaultId] = before.filter((entry) => !gone.has(entry.key));
         return { removed: before.length - MOCK_BACKUPS[vaultId].length, keptFolders: [] };
       },
-      async save(vaultId, key) {
+      async pin(vaultId, key) {
         MOCK_BACKUPS[vaultId] = (MOCK_BACKUPS[vaultId] ?? []).map((entry) =>
           entry.key === key ? mockBackup(vaultId, entry.stamp, entry.sizeBytes, true) : entry,
         );
@@ -794,15 +818,12 @@ export function createMobileMockServices(): AppServices {
         if (!renamed) throw new RpcError("backup_not_found", "mock: no such backup");
         return renamed;
       },
-      async destinations() {
-        return [];
-      },
       async move() {},
       async followRename() {
         return [];
       },
       async forgetFolder() {},
-      async saveNow(vaultId) {
+      async backUpNow(vaultId) {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, "");
         const entry = mockBackup(vaultId, stamp, 128_000, true);
         MOCK_BACKUPS[vaultId] = [entry, ...(MOCK_BACKUPS[vaultId] ?? [])];

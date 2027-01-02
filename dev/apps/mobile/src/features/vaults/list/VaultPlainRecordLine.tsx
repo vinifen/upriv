@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   deviceName,
   unreachablePlainRecord,
@@ -10,6 +10,7 @@ import {
 import { useDeviceRegistry } from "@upriv/shared/react";
 import { shownPath } from "@/components/folder-list";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

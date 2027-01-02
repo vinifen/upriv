@@ -67,9 +67,14 @@ export {
   parseDataFolderGivenUp,
   parseDataFolderReturned,
 } from "./parse";
-export { DATA_FOLDER_CHOICE_GATE_IDLE, dataFolderGate } from "./dataFolderIntent";
+export {
+  DATA_FOLDER_CHOICE_GATE_IDLE,
+  dataFolderGate,
+  dataFolderNoteTexts,
+  stagedDeletesNote,
+} from "./dataFolderIntent";
 export type {
   DataFolderChoiceGate,
-  DataFolderConfirmAction,
-  DataFolderConfirmNote,
+  DataFolderPrimaryAction,
+  DataFolderNote,
 } from "./dataFolderIntent";

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { StyleSheet, Text, View, type ScrollView } from "react-native";
+import { StyleSheet, View, type ScrollView } from "react-native";
 import {
   importCopiesFolder,
   NO_VAULT_GROUPS,
@@ -27,6 +27,7 @@ import { spacing } from "@/theme/tokens";
 import { Button, FooterNotice, Modal, ModalFooterActions, ModalFooterNav } from "@/components/ui";
 import { RevealScrollView } from "@/components/ui/RevealScrollView";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
+import { Text } from "@/components/ui/Text";
 import { CreateVaultStepNav } from "./CreateVaultStepNav";
 import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps";
 import {
@@ -213,16 +214,16 @@ export function CreateVaultModal({
       ) : null}
       {discardConfirmOpen ? (
         <>
-          <Text style={typography.bodyMuted}>{t("modal.vault_settings.discard_confirm")}</Text>
+          <Text style={typography.bodyMuted}>{t("modal.unsaved.question")}</Text>
           <ModalFooterActions layout="confirm">
             <Button
               variant="danger"
-              label={t("modal.vault_settings.discard_confirm_action")}
+              label={t("modal.unsaved.discard")}
               onPress={handleDiscardAndClose}
             />
             <Button
               variant="ghost"
-              label={t("modal.vault_settings.discard_keep_editing")}
+              label={t("modal.unsaved.keep_editing")}
               onPress={dismissFooterConfirm}
             />
           </ModalFooterActions>
@@ -270,7 +271,7 @@ export function CreateVaultModal({
       title={t("vault.create.title")}
       titleIcon="add"
       onClose={requestClose}
-      panelClassName="max-w-3xl"
+      size="page"
       bodyScroll={false}
       footer={footer}
     >

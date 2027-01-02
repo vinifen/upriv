@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     dedupe: ["react"],
     alias: {
+      "@/lib/textMetrics": path.resolve(root, "vitest/textMetricsStub.ts"),
       "@": path.resolve(root, "src"),
       "@upriv/shared/react": path.resolve(root, "../shared/src/react/index.ts"),
       "@upriv/shared/testing": path.resolve(root, "../shared/src/testing/index.ts"),

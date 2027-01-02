@@ -53,10 +53,10 @@ export function useBackupMoveJob(
     onStopRefused: (error) => events.onStopRefused(error),
   });
 
-  /** Start moving the backups `keys` into `destDir`. False while one runs. */
+  /** Start moving the backups `keys` into the folder `folder`. False while one runs. */
   const start = useCallback(
-    (vaultId: string, keys: readonly string[], destDir: string): boolean =>
-      startJob({ vaultId, keys }, (id) => backupService.move(vaultId, keys, destDir, id)),
+    (vaultId: string, keys: readonly string[], folder: string): boolean =>
+      startJob({ vaultId, keys }, (id) => backupService.move(vaultId, keys, folder, id)),
     [backupService, startJob],
   );
 

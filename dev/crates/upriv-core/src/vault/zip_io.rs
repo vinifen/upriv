@@ -2144,8 +2144,8 @@ mod tests {
     fn store_transfer_cost_report() {
         use crate::test_support::{data_folder_with, quiet_settings, test_job_id, FAST_KDF};
         use crate::vault::{
-            close_vault, create_vault, export_store_zip, fs_read_file, fs_write_file, import_store,
-            open_vault, save_backup_now,
+            back_up_now, close_vault, create_vault, export_store_zip, fs_read_file, fs_write_file,
+            import_store, open_vault,
         };
         use std::time::Instant;
 
@@ -2162,7 +2162,7 @@ mod tests {
             close_vault(&root, "notes").unwrap();
             for i in 0..3 {
                 let start = Instant::now();
-                save_backup_now(&root, "notes", &test_job_id()).unwrap();
+                back_up_now(&root, "notes", &test_job_id()).unwrap();
                 let backup = start.elapsed();
                 let start = Instant::now();
                 let zip = export_store_zip(

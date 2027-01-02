@@ -49,7 +49,7 @@ use super::meta_folder::{
     meta_member, read_carried_effort, read_carried_layout, read_carried_settings, ImportExtras,
     MetaMember,
 };
-use super::os_import::{largest_importable, log_count, report_unreadable, Blocked};
+use super::os_import::{largest_importable, log_count, report_unreadable, Blocked, ListedPath};
 use super::package::{imported_vault_name, is_os_junk};
 use super::zip_io::buffered_zip_reader;
 
@@ -281,7 +281,7 @@ fn ingest_planned<'p, R: Read + Seek>(
     planned: &'p [PlannedZipEntry],
     keep_workspace: bool,
     source_failed: &Cell<bool>,
-    lost: &mut Vec<(&'p str, ImportBlockReason)>,
+    lost: &mut Vec<(ListedPath<'p>, ImportBlockReason)>,
     job: &Job,
 ) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let mut folders = HashSet::new();
@@ -324,7 +324,7 @@ fn ingest_planned<'p, R: Read + Seek>(
                         if source_failed.get() {
                             return Err(error);
                         }
-                        lost.push((raw, ImportBlockReason::Damaged));
+                        lost.push((ListedPath::from_top(raw), ImportBlockReason::Damaged));
                     }
                 }
                 PlannedZipEntry::Workspace { index, size } if keep_workspace => {
@@ -400,10 +400,11 @@ fn import_reader<R: Read + Seek>(
     })?;
     plan.blocked.log_left_out();
     log_count("import_renamed", plan.renamed);
+    let files = plan.files().map(|(raw, _)| ListedPath::from_top(raw));
     Ok(ImportedVault {
         left_out: plan.blocked.count(),
         renamed: plan.renamed,
-        unreadable: report_unreadable(None, plan.files().map(|(raw, _)| raw), &lost),
+        unreadable: report_unreadable(files, &lost),
         ..filled
     })
 }

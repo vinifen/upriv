@@ -29,8 +29,8 @@ import {
   type ChangeStorageFieldsState,
   type JobProgressStage,
   type KdfCost,
+  type VaultChangeArea,
   type VaultDisplayStatus,
-  type VaultSettingsAreaId,
   type VaultStorage,
 } from "../domain";
 import type { ChangeVaultPasswordInput } from "../services";
@@ -38,9 +38,6 @@ import type { CoreJob } from "./useCoreJob";
 import type { KdfChangeJob, KdfChangeOutcome } from "./useKdfChangeJob";
 import type { PasswordChangeJob, PasswordChangeOutcome } from "./usePasswordChangeJob";
 import type { StorageChangeJob, StorageChangeOutcome } from "./useStorageChangeJob";
-
-/** The settings screens whose change takes the vault's password and runs as a job. */
-export type VaultChangeArea = "password" | "kdf" | "storage";
 
 /**
  * The password screen changes the password, or finishes a change that left
@@ -109,10 +106,9 @@ export interface StorageChangeScreen extends VaultChangeScreen {
 }
 
 export interface UseVaultChangeScreensOptions {
-  open: boolean;
   vaultId: string | null;
-  /** The screen the window shows while it is open. */
-  area: VaultSettingsAreaId | null;
+  /** The screen the open window shows, or `null` while it is closed. */
+  area: VaultChangeArea | null;
   /** Every change needs the vault closed. */
   vaultListStatus: VaultDisplayStatus;
   /** The unlock effort the list row read from the header. */
@@ -166,10 +162,6 @@ interface ChangeFailure {
   onPasswordField: boolean;
 }
 
-function isChangeArea(area: VaultSettingsAreaId | null): area is VaultChangeArea {
-  return area === "password" || area === "kdf" || area === "storage";
-}
-
 function jobFor<J extends { vaultId: string }>(job: J | null, vaultId: string | null): J | null {
   return job !== null && job.vaultId === vaultId ? job : null;
 }
@@ -183,17 +175,16 @@ function jobFor<J extends { vaultId: string }>(job: J | null, vaultId: string | 
  */
 export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): VaultChangeScreens {
   const {
-    open,
     vaultId,
+    area,
     vaultListStatus,
     kdf: currentKdf,
     storage: currentStorage,
     passwordChangeUnfinished: unfinished,
   } = options;
-  /** A closed window shows no screen, so each screen starts again when it opens. */
-  const area = open ? options.area : null;
-  const latest = useRef({ ...options, area });
-  latest.current = { ...options, area };
+  const open = area !== null;
+  const latest = useRef(options);
+  latest.current = options;
 
   const [passwordFields, setPasswordFields] = useState<ChangePasswordFieldsState>(
     EMPTY_CHANGE_PASSWORD_FIELDS,
@@ -290,7 +281,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
         return;
       }
       setFailure(null);
-      if (!current.open || current.vaultId === id) resetArea(changeArea);
+      if (current.area === null || current.vaultId === id) resetArea(changeArea);
     },
     [resetArea],
   );
@@ -519,5 +510,5 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
   };
 
   const screens = { password, kdf, storage };
-  return { ...screens, active: isChangeArea(area) ? screens[area] : null };
+  return { ...screens, active: area ? screens[area] : null };
 }

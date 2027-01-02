@@ -1,5 +1,5 @@
-import { Text } from "react-native";
 import type { StatusLine as StatusLineValue } from "@upriv/shared";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/theme";
 
 /** A row's status, under its path: muted while checking or ready, in the error color for a problem. */

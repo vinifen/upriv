@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { DELETE_MODE_I18N, formatDataFolderDeleteError } from "@upriv/shared";
+import { DELETE_MODE_I18N, DELETE_MODES, formatDataFolderDeleteError } from "@upriv/shared";
 import {
   useDataFolderDeleteForm,
   type DataFolderDeleteFormTarget,
@@ -7,7 +7,7 @@ import {
 } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { DeleteModeChoice, settingsControlClass } from "@/components/settings";
-import { Button, SwitchRow } from "@/components/ui";
+import { Button, Skeleton, SkeletonBar, SkeletonCard, SwitchRow } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useDataFolderService } from "@/platform/services";
@@ -104,11 +104,13 @@ export function DataFolderDeletePanel({
         </>
       ) : !probe ? (
         <>
-          <div className="space-y-2.5" aria-busy="true" aria-label={t("modal.data_folder.loading")}>
-            <div className="h-3.5 w-5/6 animate-pulse rounded bg-surface-container-highest" />
-            <div className="h-3.5 w-2/3 animate-pulse rounded bg-surface-container-highest" />
-            <div className="h-14 w-full animate-pulse rounded-xl bg-surface-container-highest" />
-          </div>
+          <Skeleton label={t("modal.info.loading")} className="block space-y-2.5">
+            <SkeletonBar className="w-5/6" />
+            <SkeletonBar className="w-2/3" />
+            {DELETE_MODES.map((mode) => (
+              <SkeletonCard key={mode} className="h-16" />
+            ))}
+          </Skeleton>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={onClose}>
               {t("action.cancel")}

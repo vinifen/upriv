@@ -29,6 +29,13 @@ export default uprivEslint({
             message: "Use AppTextInput, which keeps what is typed out of what the keyboard learns.",
             allowTypeImports: true,
           },
+          {
+            name: "react-native",
+            importNames: ["Text"],
+            message:
+              "Use Text of components/ui, which is measured again when the phone's letters change.",
+            allowTypeImports: true,
+          },
         ],
       },
     ],

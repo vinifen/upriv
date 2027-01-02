@@ -68,7 +68,9 @@ vi.mock("../../settings/AppSettingsContext", () => ({
   useAppSettingsContext: () => appSettingsStub,
 }));
 
-vi.mock("@/platform/services", () => {
+vi.mock("@/platform/services", async () => {
+  const { backupServiceStub } = await import("@/lib/tests/backupStubs");
+  const backups = backupServiceStub();
   const dataFolder = {
     resolve: async () => {
       throw new Error("unused");
@@ -92,7 +94,7 @@ vi.mock("@/platform/services", () => {
   };
   const device = { info: async () => ({ id: HERE, system: "linux" as const }) };
   return {
-    useBackupService: () => ({}),
+    useBackupService: () => backups,
     useDataFolderService: () => dataFolder,
     useJobService: () => jobs,
     useDeviceService: () => device,
@@ -849,15 +851,42 @@ describe("DataFolderSetupModal inline staged delete", () => {
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
     fireEvent.click(screen.getByRole("button", { name: "action.continue" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "modal.data_folder_gate.continue_confirm_action" }),
-    );
     await waitFor(() =>
       expect(onOpened).toHaveBeenCalledWith(null, { ended: [], unchangedNames: [] }),
     );
     expect(mocks.apply).toHaveBeenCalledWith(
       expect.objectContaining({ changes: { groups: {} }, open: 1 }),
     );
+  });
+
+  it("says what Continue makes above it, and one press runs it", async () => {
+    mocks.list.mockResolvedValue({
+      groups: {},
+      inUse: null,
+      defaultFolder: "/app",
+      explicit: null,
+    });
+    const lands = { path: "/app/Upriv", inside: null, newFolder: true, others: 0 };
+    mocks.status.mockResolvedValue({ state: "ok", content: "empty", lands, details: null });
+    mocks.apply.mockResolvedValue({
+      rootPath: "/app/Upriv",
+      source: "default",
+      switched: true,
+      firstAway: null,
+      ended: [],
+      unchangedNames: [],
+    });
+    makeProviderHarness(
+      createElement(DataFolderSetupModal, {
+        setup: { screen: { kind: "first_run", distribution: "portable" }, ended: [] },
+        onOpened: vi.fn(),
+      }),
+    );
+    expect(
+      await screen.findByText(/^modal\.data_folder_gate\.continue_note\.create_folder:/),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "action.continue" }));
+    await waitFor(() => expect(mocks.apply).toHaveBeenCalledOnce());
   });
 
   it("closes the inline delete panel when Edit opens on a row", async () => {

@@ -49,12 +49,13 @@ import type {
   VaultRenameResult,
   VaultSettings,
   VaultBackupExported,
-  VaultBackupListing,
   VaultBackupWritten,
   VaultDeleteOutcome,
   BackupDeleteInput,
   BackupDeleteOutcome,
-  BackupDestination,
+  BackupFolderInUse,
+  BackupFolderListing,
+  BackupFolders,
   MovedPath,
   PlainRecordForget,
   PreviewKind,
@@ -65,9 +66,10 @@ import {
   SHELL_ONLY_RPC_COMMANDS,
   importClassificationFromProbe,
   parseAttachAnswer,
-  parseBackupDestinations,
   parseBackupEntry,
-  parseBackupListing,
+  parseBackupFolderInUse,
+  parseBackupFolderListing,
+  parseBackupFolders,
   parseDataFolderApplied,
   parseDataFolderDeleteOutcome,
   parseDataFolderDeleteProbe,
@@ -129,10 +131,12 @@ import {
   parseVaultKeyStatus,
   type BlobsUpdate,
   type ChangeVaultPasswordInput,
+  type ChosenKind,
   type CloseVaultOutcome,
   type ImportedFile,
   type ImportedInto,
   type ImportIntoInput,
+  type Original,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
   type KdfChangeResult,
@@ -1073,7 +1077,13 @@ export async function rpcVaultImportInto(
   input: ImportIntoInput,
   job: string,
 ): Promise<ImportedInto> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_INTO, { id, ...input, job });
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_INTO, {
+    id,
+    ...input,
+    // A path ends in the name of what it leads to.
+    items: input.items.map(({ path }) => ({ path })),
+    job,
+  });
   return parseImportedInto(requireRecord(raw, "vault_import_into"));
 }
 
@@ -1472,8 +1482,23 @@ export async function rpcMediaStreamClose(token: string): Promise<void> {
   await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.MEDIA_STREAM_CLOSE, { token });
 }
 
-export async function rpcBackupList(id: string): Promise<VaultBackupListing> {
-  return parseBackupListing(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_LIST, { id }));
+export async function rpcBackupFolders(id: string): Promise<BackupFolders> {
+  return parseBackupFolders(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDERS, { id }));
+}
+
+export async function rpcBackupFolderInUse(id: string): Promise<BackupFolderInUse> {
+  return parseBackupFolderInUse(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_IN_USE, { id }),
+  );
+}
+
+export async function rpcBackupFolderList(
+  id: string,
+  folder: string,
+): Promise<BackupFolderListing> {
+  return parseBackupFolderListing(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_LIST, { id, folder }),
+  );
 }
 
 /**
@@ -1498,19 +1523,13 @@ export async function rpcBackupDelete(
 export const rpcBackupPreview = (target: { id: string } | { row: number | null }) =>
   desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PREVIEW, target);
 
-export async function rpcBackupDestinations(id: string): Promise<BackupDestination[]> {
-  return parseBackupDestinations(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DESTINATIONS, { id }),
-  );
-}
-
 export async function rpcBackupMove(
   id: string,
   keys: readonly string[],
-  destDir: string,
+  folder: string,
   job: string,
 ): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, destDir, job });
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, folder, job });
 }
 
 export async function rpcBackupFollowRename(
@@ -1525,8 +1544,8 @@ export async function rpcBackupFollowRename(
   );
 }
 
-export async function rpcBackupSave(id: string, key: string): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, key });
+export async function rpcBackupPin(id: string, key: string): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PIN, { id, key });
 }
 
 export async function rpcBackupRename(
@@ -1616,6 +1635,29 @@ export async function rpcBackupExport(
 export async function rpcDeviceRename(edit: import("@upriv/shared").DeviceEdit) {
   return parseDeviceRegistry(await desktopInvokeRaw(CORE_RPC_COMMANDS.DEVICE_RENAME, { ...edit }));
 }
+/**
+ * Native file picker for several files at once. Empty when the person cancels.
+ * `originals` lets the shell authorize what is picked to be overwritten.
+ */
+export async function rpcPickFiles(options: {
+  title?: string;
+  originals?: true;
+}): Promise<string[]> {
+  const raw = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.PICK_FILE, {
+    multiple: true,
+    ...options,
+  });
+  if (raw === null) return [];
+  if (!Array.isArray(raw) || !raw.every((path): path is string => typeof path === "string")) {
+    throw new RpcError(
+      BRIDGE_ERROR_CODES.INVALID_RESPONSE,
+      "pick_file: expected string[] | null",
+      raw,
+    );
+  }
+  return raw;
+}
+
 export async function rpcFolderPathPreview(path: string) {
   const result = (await desktopInvokeRaw(CORE_RPC_COMMANDS.FOLDER_PATH_PREVIEW, { path })) as {
     stored?: unknown;
@@ -1635,32 +1677,24 @@ export const rpcFolderSession: import("@upriv/shared").FolderListService["sessio
   (await desktopInvokeRaw(CORE_RPC_COMMANDS.FOLDER_SESSION, { list, vault, set })) as
     import("@upriv/shared").SessionPick | null;
 
-function original(label: string) {
-  return { path: /^(?:[A-Za-z]:|\\\\)/.test(label) ? label.replaceAll("\\", "/") : label, label };
+/** An original as the shell authorizes it: a Windows path with forward slashes. */
+export function original(label: string, kind: ChosenKind): Original {
+  const path = /^(?:[A-Za-z]:|\\\\)/.test(label) ? label.replaceAll("\\", "/") : label;
+  return { path, label, kind };
 }
 
 export const overwriteService = {
   retain(paths: string[]) {
     window.upriv?.retainOriginals?.(paths);
   },
-  async pick(folder: boolean) {
-    if (folder) {
+  async pick(kind: ChosenKind) {
+    if (kind === "folder") {
       const path = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.PICK_DIRECTORY, {
         originals: true,
       });
-      return typeof path === "string" ? [original(path)] : [];
+      return typeof path === "string" ? [original(path, kind)] : [];
     }
-    const paths = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.PICK_FILE, {
-      multiple: true,
-      originals: true,
-    });
-    if (paths === null) return [];
-    if (
-      !Array.isArray(paths) ||
-      !paths.every((path: unknown): path is string => typeof path === "string")
-    )
-      throw new Error("Invalid file selection");
-    return paths.map(original);
+    return (await rpcPickFiles({ originals: true })).map((path) => original(path, kind));
   },
   async run(job: string, paths: string[], confirmation?: string) {
     const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.EXTERNAL_OVERWRITE, {

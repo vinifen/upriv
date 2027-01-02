@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { StyleSheet, Text, type TextInput, View } from "react-native";
+import { StyleSheet, type TextInput, View } from "react-native";
 import {
   AUTO_CLOSE_WHEN_BUSY,
   CLIPBOARD_CLEAR_MINUTES_MAX,
@@ -40,7 +40,7 @@ import {
   PolicyRadioOption,
   SettingsAccordionSection,
   VaultBackupFolderField,
-  VaultSettingsOverwritingSection,
+  VaultSettingsPrivacySection,
   VaultUnlockedFolderSection,
 } from "@/components/settings";
 import {
@@ -52,6 +52,7 @@ import {
   DisplayNameFieldError,
   FieldProblem,
 } from "@/components/settings/settingsFields";
+import { Text } from "@/components/ui/Text";
 
 type PatchDraft = <S extends keyof VaultSettings>(
   section: S,
@@ -207,9 +208,9 @@ function renderSection(
           onChange={(patch) => patchDraft("backup", patch)}
         />
       );
-    case "overwriting":
+    case "privacy":
       return (
-        <VaultSettingsOverwritingSection
+        <VaultSettingsPrivacySection
           settings={draft.security}
           plaintext={draft.storage.mode === "plain_text"}
           onChange={(patch) => patchDraft("security", patch)}

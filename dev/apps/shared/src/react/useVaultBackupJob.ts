@@ -7,9 +7,9 @@ import { useCoreJob, type CoreJob } from "./useCoreJob";
 export type VaultBackupJob = CoreJob<{ vaultId: string }> & { queued?: true };
 
 export interface VaultBackupJobEvents {
-  onSaved: (vaultId: string, saved: VaultBackupWritten) => void;
+  onBackedUp: (vaultId: string, written: VaultBackupWritten) => void;
   onFailed: (vaultId: string, error: unknown) => void;
-  /** The save was stopped and left no zip. */
+  /** The backup was stopped and left no zip. */
   onCancelled: (vaultId: string) => void;
   /** Core refused the stop: the zip is being put in place. */
   onStopRefused: (vaultId: string, error: unknown) => void;
@@ -31,7 +31,7 @@ export function useVaultBackupJob(
     start: startJob,
     stop: stopJob,
   } = useCoreJob<{ vaultId: string }, VaultBackupWritten>(jobs, {
-    onDone: (saved, { vaultId }) => events.onSaved(vaultId, saved),
+    onDone: (written, { vaultId }) => events.onBackedUp(vaultId, written),
     onFailed: (error, { vaultId }) => events.onFailed(vaultId, error),
     onCancelled: ({ vaultId }) => events.onCancelled(vaultId),
     onStopRefused: (error, { vaultId }) => events.onStopRefused(vaultId, error),
@@ -87,7 +87,7 @@ export function useVaultBackupJob(
     const next = queue.current[0];
     if (job || !next) return;
     const { vaultId } = next;
-    if (startJob({ vaultId }, (id) => backupService.saveNow(vaultId, id))) {
+    if (startJob({ vaultId }, (id) => backupService.backUpNow(vaultId, id))) {
       update(queue.current.slice(1));
     }
   }, [backupService, dataFolderEpoch, job, paused, startJob, update, waiting]);

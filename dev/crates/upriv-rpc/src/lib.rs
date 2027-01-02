@@ -272,15 +272,16 @@ fn dispatch(req: RpcRequest) -> RpcResponse {
         "clipboard_write_sensitive" => vault_ops::clipboard_write_sensitive(req.params),
         "clipboard_check_expired" => vault_ops::clipboard_check_expired(),
         "password_generate" => vault_ops::password_generate(req.params),
-        "backup_list" => vault_ops::backup_list(req.params),
+        "backup_folders" => folder_ops::backup_folders(req.params),
+        "backup_folder_in_use" => folder_ops::backup_folder_in_use(req.params),
+        "backup_folder_list" => folder_ops::backup_folder_list(req.params),
         "backup_rename" => folder_ops::backup_rename(req.params),
         "backup_folder_forget" => folder_ops::backup_folder_forget(req.params),
         "backup_delete" => vault_ops::backup_delete(req.params),
         "backup_preview" => vault_ops::backup_preview(req.params),
-        "backup_destinations" => vault_ops::backup_destinations(req.params),
         "backup_move" => vault_ops::backup_move(req.params),
         "backup_follow_rename" => vault_ops::backup_follow_rename(req.params),
-        "backup_save" => vault_ops::backup_save(req.params),
+        "backup_pin" => vault_ops::backup_pin(req.params),
         "backup_write" => vault_ops::backup_write(req.params),
         "backup_export" => vault_ops::backup_export(req.params),
         "data_folder_export" => data_folder_ops::export(req.params),
@@ -2632,15 +2633,16 @@ mod contract_tests {
         "clipboard_write_sensitive",
         "clipboard_check_expired",
         "password_generate",
-        "backup_list",
+        "backup_folders",
+        "backup_folder_in_use",
+        "backup_folder_list",
         "backup_rename",
         "backup_folder_forget",
         "backup_delete",
         "backup_preview",
-        "backup_destinations",
         "backup_move",
         "backup_follow_rename",
-        "backup_save",
+        "backup_pin",
         "backup_write",
         "backup_export",
         "data_folder_export",
@@ -2711,6 +2713,15 @@ mod contract_tests {
             "archivePath": "  ",
             "job": "rpc-import",
         });
+        let import_into = |items: Value| {
+            json!({
+                "id": "notes",
+                "password": "pass-word-ok",
+                "items": items,
+                "backup": false,
+                "job": "rpc-import",
+            })
+        };
         for (method, params) in [
             (
                 "vault_import_store",
@@ -2719,15 +2730,10 @@ mod contract_tests {
             ("vault_import_7z", new_vault.clone()),
             ("vault_import_files_zip", new_vault.clone()),
             ("vault_import_os_path", new_vault),
+            ("vault_import_into", import_into(json!([]))),
             (
                 "vault_import_into",
-                json!({
-                    "id": "notes",
-                    "password": "pass-word-ok",
-                    "source": "  ",
-                    "backup": false,
-                    "job": "rpc-import",
-                }),
+                import_into(json!([{ "path": "/media/usb/Album" }, { "path": "  " }])),
             ),
             (
                 "vault_import_probe",

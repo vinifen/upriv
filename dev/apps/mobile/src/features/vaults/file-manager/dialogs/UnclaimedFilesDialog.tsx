@@ -1,7 +1,8 @@
 import { type ReactNode, memo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Button, Checkbox, IconButton, Modal, ModalFooterActions } from "@/components/ui";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import {
   DELETE_MODE_I18N,
@@ -50,7 +51,7 @@ export function UnclaimedFilesDialog({ fm, open }: { fm: FileManagerApi; open: b
       open={open && unclaimed.open}
       title={t("modal.file_manager.unclaimed.title")}
       titleIcon="archive"
-      panelClassName="max-w-2xl"
+      size="list"
       onClose={() => unclaimed.show(false)}
       footer={
         review.asking ? (
@@ -232,10 +233,10 @@ const UnclaimedRow = memo(function UnclaimedRow({
   onPutBack,
   onDelete,
 }: UnclaimedRowProps) {
-  const { locale, t } = useTranslation();
+  const { dateFormat, t } = useTranslation();
   const { colors, typography } = useTheme();
   const { file } = item;
-  const date = (ms: number) => formatIsoDate(new Date(ms).toISOString(), locale);
+  const date = (ms: number) => formatIsoDate(new Date(ms).toISOString(), dateFormat);
   const title = file ? fileBaseName(file.path) : t("modal.file_manager.unclaimed.piece");
   const meta = [
     file

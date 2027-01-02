@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { Platform, StyleSheet, Text, View, type TextInput } from "react-native";
+import { Platform, StyleSheet, View, type TextInput } from "react-native";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
   createVaultErrorMessage,
@@ -64,7 +64,7 @@ import {
 import {
   PolicyRadioOption,
   SettingsAccordionSection,
-  VaultSettingsOverwritingSection,
+  VaultSettingsPrivacySection,
 } from "@/components/settings";
 import {
   FieldHint,
@@ -90,6 +90,7 @@ import {
   type VaultListsContext,
 } from "@/features/vaults/settings/vaultSettingsForm";
 import { VaultUnlockedFolderSection } from "@/components/settings";
+import { Text } from "@/components/ui/Text";
 import {
   useOpenOnProblem,
   useOperationLimit,
@@ -192,7 +193,7 @@ const SECTION_TITLES: Record<CreateVaultSectionId, I18nKey> = {
   clipboard: "modal.vault_settings.section.clipboard",
   list: "vault.create.section.list",
   file_manager: "vault.create.section.file_manager",
-  overwriting: "modal.vault_settings.section.overwriting",
+  privacy: "modal.vault_settings.section.privacy",
 };
 
 /** A section, with its choice on the header. It opens by itself on a problem inside it. */
@@ -911,9 +912,9 @@ function CreateVaultSettingsStep(form: StepProps) {
         </SettingsLockedFields>
       </CreateVaultSection>
 
-      <CreateVaultSection id="overwriting" form={form}>
+      <CreateVaultSection id="privacy" form={form}>
         <SettingsLockedFields draft={draft}>
-          <VaultSettingsOverwritingSection
+          <VaultSettingsPrivacySection
             settings={draft.security}
             plaintext={draft.storage.mode === "plain_text"}
             onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}

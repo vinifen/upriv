@@ -5,7 +5,7 @@ import {
   vaultIdOf,
   type BackupsInFolder,
 } from "../domain";
-import type { BackupService } from "../services";
+import { readBackupFolders, type BackupFolderReader } from "../services";
 
 const NONE: readonly BackupsInFolder[] = [];
 
@@ -22,11 +22,11 @@ export interface OtherBackups {
  * The backups of the vault `vaultId` that are not on record here and sit in
  * the folders this device's backups go to outside the data folder, for its
  * rename to `name`; `null` while it takes no new name. Counting them opens
- * each zip, so it waits for a name that is another folder's. None for a
- * listing that failed.
+ * each zip, so it waits for a name that is another folder's. A folder that
+ * does not answer counts as none.
  */
 export function useOtherBackups(
-  backupService: Pick<BackupService, "listBackups">,
+  backupService: BackupFolderReader,
   vaultId: string | null,
   deviceId: string | null,
   name: string | null,
@@ -39,9 +39,9 @@ export function useOtherBackups(
     setTaken(false);
     if (!moves || !vaultId || !deviceId) return;
     let current = true;
-    backupService.listBackups(vaultId).then(
-      (listing) => {
-        if (current) setFolders(backupsNotOnRecord(listing, deviceId));
+    readBackupFolders(backupService, vaultId).then(
+      (reads) => {
+        if (current) setFolders(backupsNotOnRecord(reads, deviceId));
       },
       () => undefined,
     );

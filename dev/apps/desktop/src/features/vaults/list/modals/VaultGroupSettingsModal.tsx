@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId } from "react";
 import {
   PolicyRadioOption,
   SettingsField,
@@ -9,8 +9,8 @@ import {
   VaultSettingsSection,
 } from "@/components/settings";
 import { Icon } from "@/components/icons";
-import { Button, Modal, SwitchRow } from "@/components/ui";
-import { useWindowSave } from "@upriv/shared/react";
+import { Modal, SaveFooter, SavingFields, SwitchRow } from "@/components/ui";
+import { useGroupSettingsDraft, type GroupSettingsDraftOptions } from "@upriv/shared/react";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
@@ -18,10 +18,8 @@ import {
   GROUPED_VAULT_SORT_MODES,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   validateDisplayName,
-  normalizeStoredName,
   SORT_DIRECTION_ICON,
   SORT_MODE_ICON,
-  type GroupedVaultSortMode,
   type VaultGroup,
   type VaultListItem,
   type VaultListSortDirection,
@@ -30,112 +28,37 @@ import { GroupedVaultPicker } from "./GroupedVaultPicker";
 
 const GROUPED_SORT_DIRS: VaultListSortDirection[] = ["asc", "desc"];
 
-export interface VaultGroupSettingsSavePatch {
-  displayName: string;
-  order: number;
-  vaults: string[];
-  vaultSort: GroupedVaultSortMode;
-  vaultSortDirection: VaultListSortDirection;
-  hidden: boolean;
-}
-
-interface VaultGroupSettingsModalProps {
-  /** The group the window is open for; it stays set after that group left the list. */
-  groupId: string | null;
-  group: VaultGroup | null;
+interface VaultGroupSettingsModalProps extends Pick<
+  GroupSettingsDraftOptions,
+  "groupId" | "group" | "onClose" | "onSave" | "onNotice" | "onTimeout"
+> {
   vaults: VaultListItem[];
   groups: VaultGroup[];
-  includeHidden?: boolean;
-  onClose: () => void;
-  onSave: (patch: VaultGroupSettingsSavePatch) => Promise<void>;
-  /** List toast. */
-  onNotice: (message: string) => void;
-  onBusyTimeout?: () => void;
+  includeHidden: boolean;
 }
 
 /** Group settings, the first entry of the group's Settings menu; Delete group is its last. */
 export function VaultGroupSettingsModal({
-  groupId,
-  group,
   vaults,
   groups,
-  includeHidden = false,
-  onClose,
-  onSave,
-  onNotice,
-  onBusyTimeout,
+  includeHidden,
+  ...window
 }: VaultGroupSettingsModalProps) {
+  const { group } = window;
   const { t } = useTranslation();
   const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const nameId = useId();
   const orderId = useId();
   const sortModeId = useId();
   const sortDirId = useId();
-  const hydratedGroupId = useRef<string | null>(null);
-  const [displayName, setDisplayName] = useState("");
-  const [order, setOrder] = useState(0);
-  const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [vaultSort, setVaultSort] = useState<GroupedVaultSortMode>("order");
-  const [vaultSortDirection, setVaultSortDirection] = useState<VaultListSortDirection>("asc");
-  const [hidden, setHidden] = useState(false);
-  const { busy, failure, run } = useWindowSave({
-    windowKey: groupId,
-    onClose,
-    onNotice,
-    onTimeout: onBusyTimeout,
+  const { draft, patch, toggleVault, save, question, canSave, submit } = useGroupSettingsDraft({
+    ...window,
     onDataFolderLost: (error) => void reportDataFolderIntegrityFailure(error),
     t,
-    errorKey: desktopErrorI18nKey,
+    errorKey: (error) => desktopErrorI18nKey(error, "error.settings_save_failed"),
   });
 
-  useEffect(() => {
-    if (!group) {
-      hydratedGroupId.current = null;
-      setDisplayName("");
-      setOrder(0);
-      setMemberIds([]);
-      setVaultSort("order");
-      setVaultSortDirection("asc");
-      setHidden(false);
-      return;
-    }
-    if (hydratedGroupId.current === group.id) return;
-    hydratedGroupId.current = group.id;
-    setDisplayName(group.displayName);
-    setOrder(group.order);
-    setMemberIds([...group.vaults]);
-    setVaultSort(group.vaultSort);
-    setVaultSortDirection(group.vaultSortDirection);
-    setHidden(group.hidden);
-  }, [group]);
-
-  const validation = validateDisplayName(displayName);
-  const canSave = Boolean(group) && !validation && !busy;
-
-  const toggleGroupedVault = (vaultId: string) => {
-    setMemberIds((current) =>
-      current.includes(vaultId) ? current.filter((id) => id !== vaultId) : [...current, vaultId],
-    );
-  };
-
-  const save = () => {
-    if (!canSave) return;
-    const name = normalizeStoredName(displayName);
-    run(
-      () =>
-        onSave({
-          displayName: name,
-          order,
-          vaults: memberIds,
-          vaultSort,
-          vaultSortDirection,
-          hidden,
-        }),
-      t("toast.group_saved", { name }),
-    );
-  };
-
-  if (!group) return null;
+  if (!group || !draft) return null;
 
   return (
     <Modal
@@ -143,66 +66,42 @@ export function VaultGroupSettingsModal({
       title={t("vault.group.settings.title")}
       titleIcon="layers"
       contextTitle={group.displayName}
-      onClose={onClose}
-      panelClassName="max-w-3xl"
-      footer={
-        <div className="space-y-3">
-          {failure ? (
-            <p role="alert" className="text-sm text-on-error-container">
-              {failure}
-            </p>
-          ) : null}
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="md" onClick={onClose}>
-              {t("action.cancel")}
-            </Button>
-            <Button variant="primary" size="md" disabled={!canSave} onClick={save}>
-              {t("vault.group.settings.save")}
-            </Button>
-          </div>
-        </div>
-      }
+      onClose={question.requestClose}
+      size="page"
+      footer={<SaveFooter save={save} question={question} canSave={canSave} onSave={submit} />}
     >
-      <div className="space-y-2">
+      <SavingFields saving={save.busy} slow={save.slow} question={question}>
         <VaultSettingsSection title={t("vault.group.settings.section_general")} defaultOpen>
           <SettingsFormGrid>
-            <SettingsField
-              label={t("vault.group.settings.rename")}
-              htmlFor={nameId}
-              disabled={busy}
-            >
+            <SettingsField label={t("vault.group.settings.rename")} htmlFor={nameId}>
               <input
                 id={nameId}
                 className={settingsControlClass}
-                value={displayName}
+                value={draft.displayName}
                 maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
-                disabled={busy}
                 autoComplete="off"
                 spellCheck={false}
-                aria-invalid={validateDisplayName(displayName) ? true : undefined}
-                onChange={(event) => setDisplayName(event.target.value)}
+                aria-invalid={validateDisplayName(draft.displayName) ? true : undefined}
+                onChange={(event) => patch({ displayName: event.target.value })}
               />
-              <DisplayNameFieldError name={displayName} />
+              <DisplayNameFieldError name={draft.displayName} />
             </SettingsField>
             <SettingsField
               label={t("vault.group.settings.order")}
               hint={t("vault.group.settings.order_help")}
               htmlFor={orderId}
-              disabled={busy}
             >
               <IntegerInput
                 id={orderId}
                 min={0}
-                value={order}
-                disabled={busy}
-                onChange={setOrder}
+                value={draft.order}
+                onChange={(order) => patch({ order })}
                 className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
               />
             </SettingsField>
             <SettingsField
               label={t("vault.list.sort.by_label")}
               hint={t("vault.group.settings.vault_sort_help")}
-              disabled={busy}
             >
               <div
                 role="radiogroup"
@@ -214,8 +113,7 @@ export function VaultGroupSettingsModal({
                     key={mode}
                     groupName={sortModeId}
                     value={mode}
-                    checked={vaultSort === mode}
-                    disabled={busy}
+                    checked={draft.vaultSort === mode}
                     title={t(`vault.list.sort.mode.${mode}`)}
                     icon={
                       <Icon
@@ -225,12 +123,12 @@ export function VaultGroupSettingsModal({
                       />
                     }
                     badge={mode === "order" ? "default" : undefined}
-                    onSelect={() => setVaultSort(mode)}
+                    onSelect={() => patch({ vaultSort: mode })}
                   />
                 ))}
               </div>
             </SettingsField>
-            <SettingsField label={t("vault.list.sort.direction_label")} disabled={busy}>
+            <SettingsField label={t("vault.list.sort.direction_label")}>
               <div
                 role="radiogroup"
                 aria-label={t("vault.list.sort.direction_label")}
@@ -241,8 +139,7 @@ export function VaultGroupSettingsModal({
                     key={direction}
                     groupName={sortDirId}
                     value={direction}
-                    checked={vaultSortDirection === direction}
-                    disabled={busy}
+                    checked={draft.vaultSortDirection === direction}
                     title={t(`vault.list.sort.direction.${direction}`)}
                     icon={
                       <Icon
@@ -252,15 +149,14 @@ export function VaultGroupSettingsModal({
                       />
                     }
                     badge={direction === "asc" ? "default" : undefined}
-                    onSelect={() => setVaultSortDirection(direction)}
+                    onSelect={() => patch({ vaultSortDirection: direction })}
                   />
                 ))}
               </div>
             </SettingsField>
             <SwitchRow
-              checked={hidden}
-              onChange={setHidden}
-              disabled={busy}
+              checked={draft.hidden}
+              onChange={(hidden) => patch({ hidden })}
               label={t("vault.group.settings.hidden")}
               hint={t("vault.group.settings.hidden_help")}
             />
@@ -277,13 +173,12 @@ export function VaultGroupSettingsModal({
               groups={groups}
               excludeGroupId={group.id}
               includeHidden={includeHidden}
-              selectedIds={memberIds}
-              disabled={busy}
-              onToggle={toggleGroupedVault}
+              selectedIds={draft.vaults}
+              onToggle={toggleVault}
             />
           </SettingsFormGrid>
         </VaultSettingsSection>
-      </div>
+      </SavingFields>
     </Modal>
   );
 }

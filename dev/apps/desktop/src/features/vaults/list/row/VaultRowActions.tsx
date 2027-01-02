@@ -24,11 +24,6 @@ import {
   type VaultSettingsAreaId,
 } from "@upriv/shared";
 
-const rowActionProps = {
-  size: "row" as const,
-  variant: "row-action" as const,
-};
-
 interface VaultRowActionsProps {
   vault: VaultListItem;
   pipelineListStatus?: import("@upriv/shared").VaultPipelineListStatus;
@@ -45,6 +40,8 @@ interface VaultRowActionsProps {
   onOpenFileManager: (vault: VaultListItem) => void;
   /** Block cards: stack ⋯ / settings to the right of the title. */
   layout?: "row" | "column";
+  /** A narrow row (`vaultRowChrome` compact). */
+  narrow?: boolean;
   /** When Unlock/Lock is off the row (compact chrome), keep it first in ⋯. */
   includeLockAction?: boolean;
   onLockVault?: (vault: VaultListItem) => void;
@@ -69,6 +66,7 @@ export function VaultRowActions({
   onOpenImportInto,
   onOpenFileManager,
   layout = "row",
+  narrow = false,
   includeLockAction = false,
   onLockVault,
   onUnlockVault,
@@ -102,9 +100,10 @@ export function VaultRowActions({
   const deleteNowOffered = vaultDeleteNowOffered(vault, listStatus, pipelineListStatus);
 
   const stacked = layout === "column";
-  const actionBtnProps = stacked
-    ? { size: "sm" as const, variant: "row-action" as const }
-    : rowActionProps;
+  const actionBtnProps = {
+    size: stacked ? ("sm" as const) : narrow ? ("row-narrow" as const) : ("row" as const),
+    variant: "row-action" as const,
+  };
   const actionIconSize = stacked ? 18 : 20;
 
   /** Reveal the vault's folder in the OS. A folder gone meanwhile only hides the item. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import {
   besideFolder,
   holdsTooNew,
@@ -24,6 +24,7 @@ import { Button, Checkbox, Modal, ModalFooterActions } from "@/components/ui";
 import { PathField } from "@/components/PathField";
 import { PolicyRadioOption } from "@/components/settings";
 import { shownPath } from "@/components/folder-list";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
@@ -146,6 +147,7 @@ export function PlainPlaceModal({
       open={open}
       title={t("plain.place.title")}
       titleIcon="folder"
+      size="form"
       contextTitle={vaultName}
       onClose={() => {
         if (!submitting) onClose();
@@ -300,6 +302,7 @@ export function PlainHeldModal({ watch }: { watch: PlainFolderWatch }) {
       open={question !== null}
       title={t("plain.held.title")}
       titleIcon="folder"
+      size="form"
       contextTitle={question?.vaultName}
       onClose={close}
       footer={
@@ -385,6 +388,7 @@ export function PlainUnlockedConfirmModal({
       open={open}
       title={t("unlocked_folder.confirm.title")}
       titleIcon="folder"
+      size="form"
       contextTitle={vaultName}
       onClose={onReject}
       dismissible={false}

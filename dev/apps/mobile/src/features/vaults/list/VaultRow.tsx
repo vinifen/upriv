@@ -1,19 +1,14 @@
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-  type LayoutChangeEvent,
-} from "react-native";
+import { Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import {
   vaultDisplayLetters,
   vaultRowWhen,
   vaultRowButtonTwoStep,
   vaultRowClickLabelKey,
+  vaultRowHeight,
   vaultRowPresentation,
   vaultRowWorkClock,
   VAULT_ROW_DENSITY,
+  VAULT_ROW_MIN_PADDING_Y,
   type PlainRecordForget,
   type VaultListItem,
   type VaultListViewMode,
@@ -21,6 +16,7 @@ import {
 } from "@upriv/shared";
 import { Icon } from "@/components/icons";
 import { ElapsedTime } from "@/components/ui";
+import { Text, textRow } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useRowArming } from "@upriv/shared/react";
 import { claimRowArmTouch } from "@/hooks/useRowArmingDismiss";
@@ -28,6 +24,7 @@ import { useTheme } from "@/theme";
 import { radii, spacing, vaultRowBoxShadow } from "@/theme/tokens";
 import { useVaultRowChrome } from "@/hooks/useVaultRowChrome";
 import { vaultToneIconColors, vaultToneRowSurface } from "@/theme/vault-status";
+import { vaultRowLetterLimit } from "./lib/rowLetters";
 import { DropOverRing } from "./DropOverRing";
 import { VaultBackupsFollowLine } from "./VaultBackupsFollowLine";
 import { VaultDragHandle } from "./VaultDragHandle";
@@ -126,20 +123,22 @@ export function VaultRow({
   onPlainRecordRetry,
   onPlainRecordForget,
 }: VaultRowProps) {
-  const { t, locale } = useTranslation();
+  const { t, dateFormat } = useTranslation();
   const { colors, typography, theme } = useTheme();
   const { settings: appSettings } = useAppSettingsContext();
   const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
     vaultRowPresentation(vault, pipelineListStatus);
-  const { fontScale } = useWindowDimensions();
   const isLastOpened = appSettings.ui.last_opened_vault.trim() === vault.id;
   const density = VAULT_ROW_DENSITY[viewMode === "blocks" ? "default" : viewMode];
   const blockTitleSize = VAULT_ROW_DENSITY.blocks.titleSize;
   const { chrome, onLayout: onChromeLayout } = useVaultRowChrome();
-  // One line at every width: a narrow row drops the name circle and the
-  // button labels, and the name truncates.
   const comfortable = chrome === "comfortable";
-  const when = vaultRowWhen(vault, locale, t);
+  // One line at every width: a narrow row drops the name circle and the
+  // button labels, writes its status and date smaller, and the name truncates.
+  // A card has a line of its own for both.
+  const narrow = variant === "row" && !comfortable;
+  const letterLimit = variant === "row" ? vaultRowLetterLimit(density, narrow) : undefined;
+  const when = vaultRowWhen(vault, dateFormat, t, narrow);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const claimTouch = () => claimRowArmTouch(vault.id);
   const activateRow = () => {
@@ -186,18 +185,16 @@ export function VaultRow({
     <ElapsedTime
       startedAt={vaultRowWorkClock(work)}
       layout="inline"
+      maxFontSizeMultiplier={letterLimit}
       fallback={
         <>
           {when.unexpected ? (
             <Icon name="warning" size={12} color={colors.onSurfaceVariant} />
           ) : null}
           <Text
-            style={[
-              typography.caption,
-              styles.meta,
-              variant === "block" || comfortable ? null : styles.narrowMeta,
-            ]}
+            style={[typography.caption, styles.meta, narrow ? styles.narrowMeta : null]}
             numberOfLines={1}
+            maxFontSizeMultiplier={letterLimit}
           >
             {when.text}
           </Text>
@@ -206,9 +203,6 @@ export function VaultRow({
     />
   );
   const showGrip = dragEnabled;
-  // As tall with the date beside the status as with it below: a third line takes the padding.
-  const rowMinHeight =
-    2 * density.paddingY + Math.max(44, (density.titleSize * 1.2 + 25) * fontScale);
   const gripDisabled = controls.dragBlocked;
   const iconTone = vaultToneIconColors(tone, colors);
   const letters = vaultDisplayLetters(vault.displayName);
@@ -271,18 +265,22 @@ export function VaultRow({
         <Text
           style={[styles.title, { color: colors.onSurface, fontSize: density.titleSize }]}
           numberOfLines={1}
+          maxFontSizeMultiplier={letterLimit}
         >
           {vault.displayName}
         </Text>
-        <View style={styles.titleMarks}>
-          <VaultPlaintextIndicator storageMode={vault.storageMode} />
-          <VaultLastOpenedIndicator active={isLastOpened} />
-          <VaultFileManagerIndicator vaultId={vault.id} />
-          <VaultHiddenIndicator hidden={vault.hidden} />
-        </View>
+        <VaultPlaintextIndicator storageMode={vault.storageMode} />
+        <VaultLastOpenedIndicator active={isLastOpened} />
+        <VaultFileManagerIndicator vaultId={vault.id} />
+        <VaultHiddenIndicator hidden={vault.hidden} />
       </View>
-      <View style={[styles.metaRow, comfortable ? null : styles.narrowMetaRow]}>
-        <VaultStatusBadge tone={tone} labelKey={labelKey} />
+      <View style={[styles.metaRow, narrow ? styles.narrowMetaRow : null]}>
+        <VaultStatusBadge
+          tone={tone}
+          labelKey={labelKey}
+          narrow={narrow}
+          maxFontSizeMultiplier={letterLimit}
+        />
         <View style={styles.metaWhen} accessible accessibilityLabel={when.label}>
           {whenOrElapsed}
         </View>
@@ -408,8 +406,8 @@ export function VaultRow({
         comfortable ? null : styles.narrowRow,
         nested ? styles.memberRow : null,
         {
-          minHeight: rowMinHeight,
-          paddingVertical: ROW_MIN_PADDING_Y,
+          minHeight: vaultRowHeight(density),
+          paddingVertical: VAULT_ROW_MIN_PADDING_Y,
           paddingRight: comfortable ? density.paddingX : 8,
           paddingLeft: showGrip ? (comfortable ? 8 : 0) : density.paddingX,
           boxShadow: vaultRowBoxShadow(theme),
@@ -441,9 +439,6 @@ export function VaultRow({
   );
 }
 
-/** What a row keeps above and below its lines when it needs all its height. */
-const ROW_MIN_PADDING_Y = 8;
-
 const styles = StyleSheet.create({
   row: {
     position: "relative",
@@ -470,8 +465,8 @@ const styles = StyleSheet.create({
   },
   narrowTop: { gap: 4 },
   narrowButtons: { gap: 8 },
-  narrowMetaRow: { columnGap: 6 },
-  narrowMeta: { fontSize: 11 },
+  narrowMetaRow: { columnGap: 4 },
+  narrowMeta: { fontSize: 10 },
   rowButtons: {
     flexShrink: 0,
     flexDirection: "row",
@@ -481,8 +476,7 @@ const styles = StyleSheet.create({
   },
   rowPress: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center" },
   identity: { flex: 1, minWidth: 0, gap: 4, justifyContent: "center" },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
-  titleMarks: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8 },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, ...textRow },
   title: { flexShrink: 1, minWidth: 0, fontWeight: "600", includeFontPadding: false },
   /** The date goes under the status when both do not fit on one line. */
   metaRow: {
@@ -493,7 +487,14 @@ const styles = StyleSheet.create({
     rowGap: 2,
     minWidth: 0,
   },
-  metaWhen: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 },
+  metaWhen: {
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    ...textRow,
+  },
   meta: { flexShrink: 1, minWidth: 0 },
   avatarCircle: {
     borderRadius: radii.full,
@@ -518,6 +519,7 @@ const styles = StyleSheet.create({
   blockLock: { alignSelf: "stretch" },
   blockTitleRow: { flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 },
   blockTitleText: {
+    ...textRow,
     flex: 1,
     minWidth: 0,
     flexDirection: "row",

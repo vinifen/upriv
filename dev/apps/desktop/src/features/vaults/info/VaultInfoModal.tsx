@@ -39,8 +39,8 @@ export function VaultInfoModal({
   groups = [],
   pipelineListStatus = {},
 }: VaultInfoModalProps) {
-  const { t } = useTranslation();
-  const { settings, reportDataFolderIntegrityFailure } = useAppSettingsContext();
+  const { t, dateFormat } = useTranslation();
+  const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const vaultService = useVaultService();
   const backupService = useBackupService();
   const dataFolderService = useDataFolderService();
@@ -50,7 +50,7 @@ export function VaultInfoModal({
     vault,
     open,
     groups,
-    locale: settings.ui.locale,
+    dateFormat,
     vaultService,
     backupService,
     dataFolderService,
@@ -77,7 +77,7 @@ export function VaultInfoModal({
       title={t("modal.vault_info.title")}
       titleIcon="info"
       contextTitle={vault.displayName}
-      panelClassName="max-w-3xl"
+      size="page"
     >
       {snapshot ? (
         <div className="space-y-2">

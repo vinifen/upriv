@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { FlatList, StyleSheet, View } from "react-native";
 import { useOperationLimit } from "@upriv/shared/react";
 import { getUprivCoreNative } from "upriv-core";
 import { Button, ContentSkeleton, Modal } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -69,7 +70,7 @@ export function ThirdPartyNoticesModal({ open, onClose }: { open: boolean; onClo
       onClose={onClose}
       title={t("modal.third_party_notices.title")}
       titleIcon="info"
-      panelClassName="max-w-3xl"
+      size="page"
       bodyScroll={notices.kind !== "ready"}
     >
       {notices.kind === "ready" ? (
@@ -95,9 +96,9 @@ export function ThirdPartyNoticesModal({ open, onClose }: { open: boolean; onClo
           </Text>
           <Button variant="ghost" size="sm" label={t("modal.info.action.retry")} onPress={load} />
         </View>
-      ) : limit.visible ? (
+      ) : (
         <ContentSkeleton label={t("modal.info.loading")} />
-      ) : null}
+      )}
     </Modal>
   );
 }

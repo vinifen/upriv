@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { getUprivMediaView, getUprivPdfView } from "upriv-core";
 import {
   createMarkdownParser,
@@ -32,7 +32,8 @@ import {
   useValueAfterPaint,
   useWriteInNewFile,
 } from "@upriv/shared/react";
-import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
+import { Button, ContentSkeleton, ElapsedTime, JobStopButton } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -272,9 +273,16 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
   }
 
   if (!isFileContentReady(activeTabPath)) {
-    return fileNotice(
-      t("modal.file_manager.viewer.loading_kicker"),
-      t("modal.file_manager.viewer.loading_body", { name: fileName }),
+    return (
+      <View style={styles.editorColumn}>
+        <EditorPathBar vaultName={vaultName} path={activeTabPath} />
+        <View style={[styles.opening, { backgroundColor: colors.surfaceContainerHigh }]}>
+          <ContentSkeleton
+            key={activeTabPath}
+            label={t("modal.file_manager.viewer.loading", { name: fileName })}
+          />
+        </View>
+      </View>
     );
   }
 
@@ -482,6 +490,7 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
 
 const styles = StyleSheet.create({
   editorColumn: { flex: 1, minHeight: 0, minWidth: 0 },
+  opening: { flex: 1, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   importNotice: { alignItems: "center", gap: spacing.sm },
   problemHint: { maxWidth: 360, fontSize: 12, lineHeight: 18, textAlign: "center" },
   emptyActions: {

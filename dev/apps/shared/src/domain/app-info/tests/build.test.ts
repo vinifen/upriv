@@ -109,6 +109,15 @@ describe("buildAppInfoSections", () => {
     ]);
   });
 
+  it("says how dates and hours are written", () => {
+    const { ui } = snapshot();
+    const byId = fields(
+      buildAppInfoSections(snapshot({ ui: { ...ui, date_order: "year", time_format: "12h" } }), t),
+    );
+    expect(byId.date_order.value).toBe("modal.app_settings.option.date_order.year");
+    expect(byId.time_format.value).toBe("modal.app_settings.option.time_format.12h");
+  });
+
   it("names the data folder in use and counts this device's rows", () => {
     const byId = fields(buildAppInfoSections(snapshot(), t));
     expect(byId.data_folder_in_use.value).toBe("USB");
@@ -159,6 +168,19 @@ describe("buildAppInfoSections", () => {
     expect(windows.winfsp).toMatchObject({
       href: "https://github.com/winfsp/winfsp",
     });
+  });
+
+  it("links to the page on GitHub right after the version, also before the version is read", () => {
+    for (const app of [snapshot().app, null]) {
+      const [first] = buildAppInfoSections(snapshot({ app }), t);
+      expect(first.fields.slice(0, 2).map((field) => field.id)).toEqual(["version", "repository"]);
+      expect(first.fields[1]).toEqual({
+        id: "repository",
+        label: "modal.info.field.repository",
+        value: "github.com/vinifen/upriv",
+        href: "https://github.com/vinifen/upriv",
+      });
+    }
   });
 
   it("opens the third-party notices from the app section on every system", () => {

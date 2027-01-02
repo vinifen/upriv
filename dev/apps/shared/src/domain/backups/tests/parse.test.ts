@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import {
   parseBackupDeleteOutcome,
-  parseBackupDestinations,
   parseBackupEntry,
-  parseBackupListing,
+  parseBackupFolderInUse,
+  parseBackupFolderListing,
+  parseBackupFolders,
   parseBackupExported,
   parseBackupWritten,
   parseBackupsFollowed,
@@ -20,7 +21,7 @@ const WIRE_ENTRY = {
   vaultId: "notes",
   createdAt: "2026-05-28T12:00:00.000Z",
   sizeBytes: 10,
-  saved: true,
+  pinned: true,
   path: "/mnt/usb/upriv-backups/notes/saves/Trip.zip",
   weakerUnlock: true,
   strongerUnlock: false,
@@ -38,46 +39,67 @@ describe("parseBackupsFollowed", () => {
   });
 });
 
-describe("parseBackupListing", () => {
-  it("keeps each folder with its state and its zips", () => {
-    const listing = parseBackupListing({
-      sections: [
-        {
-          folder: "f1",
-          kind: "in_use",
-          path: "/mnt/usb/upriv-backups/notes",
-          device: { id: DESK, system: "linux" },
-          status: "ok",
-          entries: [WIRE_ENTRY],
-        },
-        {
-          folder: "data",
-          kind: "default",
-          path: "/d",
-          device: null,
-          status: "ok",
-          entries: [],
-          tooNewCount: 2,
-          unreadableCount: 1,
-        },
-      ],
+describe("parseBackupFolders", () => {
+  const USB = {
+    folder: "f1",
+    path: "/mnt/usb/upriv-backups/notes",
+    name: "USB",
+    device: { id: DESK, system: "linux" },
+    recorded: true,
+  };
+
+  it("keeps each folder with its device, and the order of the lists", () => {
+    const data = { folder: "data", path: "/d/upriv-backups/notes", name: "", recorded: false };
+    expect(
+      parseBackupFolders({ folders: [USB, { ...data, device: null }], order: ["f1", "data"] }),
+    ).toEqual({ folders: [USB, { ...data, device: null }], order: ["f1", "data"] });
+  });
+
+  it("refuses an answer without folders or an order, or a folder without its key", () => {
+    for (const raw of [
+      null,
+      { folders: [USB] },
+      { order: [] },
+      { folders: [{ ...USB, folder: "" }], order: [] },
+      { folders: [USB], order: [3] },
+    ]) {
+      expect(() => parseBackupFolders(raw)).toThrow(RpcError);
+    }
+  });
+});
+
+describe("parseBackupFolderInUse", () => {
+  it("reads which folder takes the next backup and whether it can", () => {
+    expect(parseBackupFolderInUse({ folder: "app-1", status: "no_room" })).toEqual({
+      folder: "app-1",
+      status: "no_room",
     });
-    expect(listing.sections[0]).toEqual({
-      folder: "f1",
-      kind: "in_use",
-      path: "/mnt/usb/upriv-backups/notes",
-      device: { id: DESK, system: "linux" },
-      status: "ok",
-      entries: [WIRE_ENTRY],
-      deleting: [],
+    expect(parseBackupFolderInUse({ folder: "data", status: "melted" }).status).toBe("other");
+    expect(() => parseBackupFolderInUse({ status: "ok" })).toThrow(RpcError);
+  });
+});
+
+describe("parseBackupFolderListing", () => {
+  const ANSWER = {
+    folder: "f1",
+    path: "/mnt/usb/upriv-backups/notes",
+    name: "USB",
+    status: "ok",
+    entries: [WIRE_ENTRY],
+    deleting: [],
+    tooNewCount: 2,
+    unreadableCount: 1,
+  };
+
+  it("keeps the folder with its state, its name, its zips, and what it only counts", () => {
+    expect(parseBackupFolderListing(ANSWER)).toEqual(ANSWER);
+    const bare = { ...ANSWER, name: null, tooNewCount: undefined, unreadableCount: -1 };
+    expect(parseBackupFolderListing(bare)).toEqual({
+      ...ANSWER,
+      name: null,
       tooNewCount: 0,
       unreadableCount: 0,
     });
-    // The data folder names no device, and counts the zips a newer Upriv
-    // wrote and those whose read failed.
-    expect(listing.sections[1].device).toBeNull();
-    expect(listing.sections[1].tooNewCount).toBe(2);
-    expect(listing.sections[1].unreadableCount).toBe(1);
   });
 
   it("keeps the zips whose delete did not finish apart, a mode it does not know read as keys", () => {
@@ -85,45 +107,37 @@ describe("parseBackupListing", () => {
       key: "data/rotating/20260527120000-notes.zip",
       fileName: "20260527120000-notes.zip",
       name: "",
-      saved: false,
+      pinned: false,
       sizeBytes: 7,
       mode: "all",
     };
-    const { sections } = parseBackupListing({
-      sections: [
-        {
-          folder: "data",
-          kind: "default",
-          status: "ok",
-          entries: [],
-          deleting: [row, { ...row, key: "data/rotating/x.zip", mode: "shred" }],
-        },
-      ],
-    });
-    expect(sections[0].entries).toEqual([]);
-    expect(sections[0].deleting).toEqual([
-      row,
-      { ...row, key: "data/rotating/x.zip", mode: "keys" },
-    ]);
-    expect(() =>
-      parseBackupListing({ sections: [{ folder: "data", deleting: [{ mode: "keys" }] }] }),
-    ).toThrow(RpcError);
+    const other = { ...row, key: "data/rotating/x.zip", mode: "shred" };
+    const listing = parseBackupFolderListing({ ...ANSWER, entries: [], deleting: [row, other] });
+    expect(listing.entries).toEqual([]);
+    expect(listing.deleting).toEqual([row, { ...other, mode: "keys" }]);
+    expect(() => parseBackupFolderListing({ ...ANSWER, deleting: [{ mode: "keys" }] })).toThrow(
+      RpcError,
+    );
   });
 
-  it("reads an unknown state as other and an unknown kind as another folder", () => {
-    const { sections } = parseBackupListing({
-      sections: [{ folder: "f2", kind: "sideways", status: "melted", entries: [] }],
-    });
-    expect(sections[0].status).toBe("other");
-    expect(sections[0].kind).toBe("other");
+  it("reads an unknown state as other", () => {
+    expect(parseBackupFolderListing({ ...ANSWER, status: "melted" }).status).toBe("other");
   });
 
-  it("refuses an answer without sections, or an entry without a key", () => {
-    expect(() => parseBackupListing({})).toThrow(RpcError);
-    expect(() => parseBackupListing(null)).toThrow(RpcError);
-    expect(() => parseBackupEntry({ stamp: "1" })).toThrow(RpcError);
+  it("refuses an answer without its lists or its folder, or an entry without a key", () => {
+    for (const raw of [
+      null,
+      { ...ANSWER, folder: undefined },
+      { ...ANSWER, entries: undefined },
+      { ...ANSWER, deleting: undefined },
+      { ...ANSWER, entries: [{ stamp: "1" }] },
+    ]) {
+      expect(() => parseBackupFolderListing(raw)).toThrow(RpcError);
+    }
   });
+});
 
+describe("parseBackupEntry", () => {
   it("reads a name room that is not two counts as none", () => {
     const room = (nameRoom: unknown) => parseBackupEntry({ ...WIRE_ENTRY, nameRoom }).nameRoom;
     expect(room({ units: 0, bytes: 227 })).toEqual({ units: 0, bytes: 227 });
@@ -131,35 +145,6 @@ describe("parseBackupListing", () => {
     expect(room({ units: -1, bytes: 227 })).toBeNull();
     expect(room({ units: 1.5, bytes: 227 })).toBeNull();
     expect(room({ units: 12 })).toBeNull();
-  });
-});
-
-describe("parseBackupDestinations", () => {
-  const ROW = {
-    path: "/mnt/usb/upriv-backups/notes",
-    choice: { kind: "row", number: 2, place: 2, name: "USB", path: "/mnt/USB" },
-    folder: "/mnt/usb",
-  };
-
-  it("keeps each folder with the choice that names it", () => {
-    const fixed = {
-      path: "/home/ana/Upriv/upriv-backups/notes",
-      choice: { kind: "fixed", choice: "default" },
-    };
-    expect(parseBackupDestinations([ROW, { ...fixed, folder: null }])).toEqual([
-      ROW,
-      { ...fixed, folder: null },
-    ]);
-    expect(parseBackupDestinations([])).toEqual([]);
-  });
-
-  it("refuses an answer that is no list, or a folder without a path or a choice", () => {
-    for (const raw of [null, { path: ROW.path }, [ROW.path], [{ ...ROW, path: "" }]]) {
-      expect(() => parseBackupDestinations(raw)).toThrow(RpcError);
-    }
-    expect(() => parseBackupDestinations([{ ...ROW, choice: { kind: "sideways" } }])).toThrow(
-      RpcError,
-    );
   });
 });
 
@@ -179,7 +164,7 @@ describe("parseBackupExported", () => {
 
 describe("parseBackupWritten", () => {
   it("says when the backup went to another folder than the last one", () => {
-    const saved = parseBackupWritten({
+    const written = parseBackupWritten({
       backup: WIRE_ENTRY,
       switched: {
         list: "backup_folder",
@@ -191,15 +176,19 @@ describe("parseBackupWritten", () => {
         },
       },
     });
-    expect(saved.backup.key).toBe(WIRE_ENTRY.key);
-    expect(saved.switched?.to).toEqual({ kind: "fixed", choice: "default" });
-    expect(saved.switched?.skipped?.reason).toBe("missing");
-    expect(saved.outsideBackups).toBe(false);
+    expect(written.backup.key).toBe(WIRE_ENTRY.key);
+    expect(written.switched?.to).toEqual({ kind: "fixed", choice: "default" });
+    expect(written.switched?.skipped?.reason).toBe("missing");
+    expect(written.outsideBackups).toBe(false);
   });
 
   it("says when zips of the vault are recorded outside the data folder", () => {
-    const saved = parseBackupWritten({ backup: WIRE_ENTRY, switched: null, outsideBackups: true });
-    expect(saved.outsideBackups).toBe(true);
+    const written = parseBackupWritten({
+      backup: WIRE_ENTRY,
+      switched: null,
+      outsideBackups: true,
+    });
+    expect(written.outsideBackups).toBe(true);
     expect(parseBackupWritten({ backup: WIRE_ENTRY, outsideBackups: "yes" }).outsideBackups).toBe(
       false,
     );

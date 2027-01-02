@@ -1,5 +1,5 @@
-import { Text } from "react-native";
 import { Button, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 
@@ -42,7 +42,7 @@ export function DeleteNowModal({
       title={t(TITLE_KEYS[subject])}
       titleIcon="trash"
       contextTitle={contextTitle}
-      panelClassName="max-w-md"
+      size="question"
       onClose={onCancel}
       footer={
         <ModalFooterActions layout="dialog">

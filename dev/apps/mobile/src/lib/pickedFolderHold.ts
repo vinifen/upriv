@@ -1,37 +1,34 @@
-import type { PickedFolderGrants } from "@upriv/shared";
+import type { ChosenItem, PickedFolderGrants } from "@upriv/shared";
 
 /**
- * The one picked folder an owner keeps (an export field, or the import into
- * a vault), as a hold on its storage-access grant. Another pick replaces it;
- * the same folder picked again is kept as it is.
+ * The picked folders an owner keeps (an export field's one, or what an import
+ * into a vault reads), as a hold on each one's storage-access grant.
  */
 export interface PickedFolderHold {
-  held: () => string | null;
-  /** The picker answered with `uri` for this owner. */
-  pick: (uri: string) => void;
-  /** The picker answered after the owner stopped waiting: the folder is not kept. */
+  /** The owner keeps exactly `uris`: a new one is held, and one no longer there is let go. */
+  keep: (uris: readonly string[]) => void;
+  /** The picker answered after the owner stopped waiting: a folder it does not keep is let go. */
   drop: (uri: string) => void;
-  /** The owner is done with its folder: let it go. */
-  clear: () => void;
 }
 
-/** Without `grants` (no storage access) the owner only remembers the folder. */
+/** Without `grants` (no storage access) the hold does nothing. */
 export function createPickedFolderHold(grants: PickedFolderGrants | undefined): PickedFolderHold {
-  let held: string | null = null;
+  let held: ReadonlySet<string> = new Set();
   return {
-    held: () => held,
-    pick(uri) {
-      if (uri === held) return;
-      grants?.hold(uri);
-      if (held) grants?.release(held);
-      held = uri;
+    keep(uris) {
+      const next = new Set(uris);
+      const before = held;
+      held = next;
+      for (const uri of next) if (!before.has(uri)) grants?.hold(uri);
+      for (const uri of before) if (!next.has(uri)) grants?.release(uri);
     },
     drop(uri) {
-      if (uri !== held) grants?.release(uri);
-    },
-    clear() {
-      if (held) grants?.release(held);
-      held = null;
+      if (!held.has(uri)) grants?.release(uri);
     },
   };
+}
+
+/** The picked folders among `items`. A file's access is not the app's to hold or let go. */
+export function chosenFolders(items: readonly ChosenItem[]): string[] {
+  return items.filter(({ kind }) => kind === "folder").map(({ path }) => path);
 }

@@ -581,7 +581,7 @@ export function ExportVaultModal({
       titleIcon="download"
       contextTitle={vault.displayName}
       onClose={onClose}
-      panelClassName="max-w-3xl"
+      size="page"
       footer={
         <div className="relative flex flex-wrap justify-end gap-2">
           <div aria-live="polite">

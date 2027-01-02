@@ -58,7 +58,7 @@ export function CloseNowModal({
       titleIcon={quit ? "close" : "lock"}
       contextTitle={target?.kind === "vault" ? target.vault.displayName : undefined}
       onClose={onCancel}
-      panelClassName="max-w-md"
+      size="form"
       rootClassName={rootClassName}
       footer={
         <div className="flex flex-wrap justify-end gap-2">

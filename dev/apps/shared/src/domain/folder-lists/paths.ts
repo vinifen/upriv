@@ -101,7 +101,11 @@ function volumeFolder(id: string): { volume: string; inside: string } {
 export function folderShownName(path: string): string {
   const trimmed = path.trim();
   const id = contentFolderId(trimmed);
-  if (id === null) return trimmed;
+  return id === null ? trimmed : storageIdShown(id);
+}
+
+/** A storage-access id (`primary:Download/Upriv`) as {@link folderShownName} writes it. */
+export function storageIdShown(id: string): string {
   const { volume, inside } = volumeFolder(id);
   const folder = inside.replace(/\/+$/, "");
   if (!folder) return volume;
@@ -134,6 +138,22 @@ function contentFolder(uri: string): { authority: string; id: string } | null {
   const raw = documentAt < 0 ? tree : tree.slice(documentAt + "/document/".length);
   if (!raw) return null;
   return { authority: percentDecoded(rest.slice(0, treeAt)), id: percentDecoded(raw) };
+}
+
+/**
+ * The decoded document id of a picked file or folder in the phone's own
+ * storage or a card, which says where it is. `null` for an address of any
+ * other provider, whose ids are its own.
+ */
+export function storageDocumentId(uri: string): string | null {
+  const trimmed = uri.trim();
+  const provider = "content://com.android.externalstorage.documents/";
+  if (!trimmed.startsWith(provider)) return null;
+  const document = "document/";
+  const rest = trimmed.slice(provider.length);
+  return rest.startsWith(document)
+    ? percentDecoded(rest.slice(document.length))
+    : contentFolderId(trimmed);
 }
 
 /** Whether `path` has a `.upriv` segment, a storage-access tree checked decoded. */
