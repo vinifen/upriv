@@ -267,6 +267,15 @@ pub(crate) fn store_changed(dir: &Path) {
     }
 }
 
+/// A pass left files of the folder for later, since an app may still be
+/// writing them. No notice follows for what they hold already, so the next
+/// pass comes as after a change.
+pub(super) fn folder_changed(dir: &Path) {
+    if let Some(worker) = find(dir) {
+        worker.poke_folder();
+    }
+}
+
 /// Stop the pass that is running, if any, without waiting for it.
 pub(super) fn cancel(dir: &Path) {
     if let Some(worker) = find(dir) {

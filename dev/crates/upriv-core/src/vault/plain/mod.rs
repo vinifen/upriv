@@ -1452,6 +1452,22 @@ mod tests {
         close_vault(&open.root, "notes").unwrap();
     }
 
+    /// The pass after a write of the app's can come while another app is still
+    /// writing in the folder, and no change follows to ask for another one.
+    #[test]
+    fn a_file_a_pass_left_for_later_gets_a_pass_of_its_own() {
+        let open = Open::new(1, VaultPlainFiles::Whole);
+        open.edit("new.txt", b"fresh");
+        let dir = open.root.vault_dir("notes").unwrap();
+        let report = worker::run_now(&dir, "notes", sync::PassMode::Scheduled).unwrap();
+        assert_eq!((report.saved, report.retry), (0, 1));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while open.read("new.txt").is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(open.read("new.txt").as_deref(), Some(&b"fresh"[..]));
+    }
+
     /// A drive that refuses a flush may not hold the copy, so its loss is
     /// never read as the person's.
     #[test]

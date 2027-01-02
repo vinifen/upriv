@@ -31,6 +31,7 @@ use super::explorer_previews::ExplorerPreviews;
 use super::marker;
 use super::names::NameRules;
 use super::sweep;
+use super::worker;
 use super::{PlainSession, PlainSyncReport};
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::held_folder::HeldFolder;
@@ -293,6 +294,7 @@ struct Plan {
     hold: Vec<(String, Loss)>,
     unhold: Vec<String>,
     unwritable: u32,
+    /// Files written so recently that a later pass reads them.
     retry: u32,
     mismatched: u32,
 }
@@ -1036,6 +1038,9 @@ pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<Pla
         Ok(plan(&view, plain, &scan, mode, now))
     })?;
     drop(scan);
+    if plan.retry > 0 {
+        worker::folder_changed(dir);
+    }
     report.unwritable = plan.unwritable;
     report.retry = plan.retry;
     report.skipped += plan.mismatched;
