@@ -261,7 +261,7 @@ const FILE_NAME_MAX_BYTES: usize = 255;
 /// What follows a backup's name in the file its export writes
 /// ([`single_backup_export_stem`], [`ExportFile`](super::export_folder::ExportFile)),
 /// with a number of two digits: the longest that follows it anywhere.
-const EXPORT_NAME_TAIL: &str = "-backup_99.zip.upriv-part";
+const EXPORT_NAME_TAIL: &str = "-backup_99.zip.3f9a1c7e.upriv-part";
 
 /// The room a backup's file name has in a backup folder. Its path stays within
 /// [`WINDOWS_PATH_MAX`] with the `.deleting` its delete adds, and the file its
@@ -6293,7 +6293,7 @@ mode = "encrypted"
         assert_eq!(crate::host_fs::read(&named.path).unwrap(), bytes);
         assert_eq!(named.vault_id, "notes");
         assert_eq!(named.name_room, name_room_of(&named.path));
-        assert_eq!(named.name_room.bytes, 230);
+        assert_eq!(named.name_room.bytes, 221);
         assert!(named.pinned);
         assert_eq!(named.name, "Before the trip");
         assert_eq!(named.file_name, "Before the trip.zip");
@@ -7130,7 +7130,7 @@ mode = "encrypted"
             room_at(228).for_name(),
             BackupNameRoom {
                 units: 17,
-                bytes: 230
+                bytes: 221
             }
         );
         let fits = "x".repeat(17);
@@ -7162,10 +7162,10 @@ mode = "encrypted"
     #[test]
     fn a_backup_name_and_its_export_fit_in_255_bytes() {
         let room = room_at(40);
-        // 255 less the 25 of `-backup_99.zip.upriv-part`.
-        assert_eq!(room.for_name().bytes, 230);
-        let wide = "\u{20000}".repeat(57);
-        let fits = format!("{wide}ab");
+        // 255 less the 34 of `-backup_99.zip.<random>.upriv-part`.
+        assert_eq!(room.for_name().bytes, 221);
+        let wide = "\u{20000}".repeat(55);
+        let fits = format!("{wide}a");
         assert_eq!(
             named_zip_filename(&room, &fits).unwrap(),
             format!("{fits}.zip")
@@ -7181,17 +7181,13 @@ mode = "encrypted"
         let second = export();
         assert_eq!(second.path, out.path().join(format!("{fits}-backup_2.zip")));
         assert!(matches!(
-            named_zip_filename(&room, &format!("{wide}abc")),
+            named_zip_filename(&room, &format!("{wide}ab")),
             Err(UprivError::BackupNameTooLong)
         ));
-        assert_eq!(
-            numbered_zip_filename(&room, &fits, 2).unwrap(),
-            format!("{wide}_2.zip")
-        );
-        assert_eq!(
-            numbered_zip_filename(&room, &format!("{wide}\u{20000}"), 2).unwrap(),
-            format!("{wide}_2.zip")
-        );
+        // `_2` takes two of the bytes: the last wide character goes whole.
+        let numbered = format!("{}_2.zip", "\u{20000}".repeat(54));
+        assert_eq!(numbered_zip_filename(&room, &fits, 2).unwrap(), numbered);
+        assert_eq!(numbered_zip_filename(&room, &wide, 2).unwrap(), numbered);
     }
 
     #[test]

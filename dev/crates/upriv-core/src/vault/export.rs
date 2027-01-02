@@ -699,9 +699,8 @@ mod tests {
         assert_eq!(&members[..2], ["Notes-upriv_2/", "Notes-upriv_2/notes/"]);
         assert!(members.contains(&"Notes-upriv_2/notes/store/header/vault.header".into()));
 
-        // A .7z still being written under the name holds it too.
-        let writing = out.path().join("Notes-sevenzip.7z.upriv-part");
-        crate::host_fs::write(&writing, b"another export").unwrap();
+        let older = out.path().join("Notes-sevenzip.7z");
+        crate::host_fs::write(&older, b"older export").unwrap();
         let seven = export_logical_seven_zip(
             &root,
             "notes",
@@ -714,11 +713,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(seven.path, out.path().join("Notes-sevenzip_2.7z"));
-        assert_eq!(crate::host_fs::read(&writing).unwrap(), b"another export");
+        assert_eq!(crate::host_fs::read(&older).unwrap(), b"older export");
         assert_eq!(
             entry_names(out.path()),
             [
-                "Notes-sevenzip.7z.upriv-part",
+                "Notes-sevenzip.7z",
                 "Notes-sevenzip_2.7z",
                 "Notes-upriv.zip",
                 "Notes-upriv_2.zip"
@@ -1896,7 +1895,7 @@ mode = "encrypted"
                     1,
                     "{format}: the record stays until its file is gone"
                 );
-                // The file still being removed holds its name.
+                // The file still being removed holds no name.
                 if format == "zip" {
                     let again = export_store_zip(
                         &root,
@@ -1906,7 +1905,7 @@ mode = "encrypted"
                         &test_job_id(),
                     )
                     .unwrap();
-                    assert_eq!(again.number, 2);
+                    assert_eq!(again.number, 1);
                     next = again
                         .path
                         .file_name()

@@ -2,8 +2,8 @@
 //! writes there: a vault `.zip`, `.7z`, or plain-text `.zip`, the backups of a
 //! vault, or the data-folder zip.
 //!
-//! The file is written as `<file>.upriv-part` and renamed into place once it
-//! is complete. A file already using the name, or one still being written, is
+//! The file is written as `<file>.<random>.upriv-part` ([`partial_name`]) and
+//! renamed into place once it is complete. A file already using the name is
 //! never replaced: the data-folder zip refuses that name (its window asks for
 //! another), and a vault or backup export takes the next free number
 //! (`Notes-upriv_2.zip`).
@@ -25,6 +25,14 @@ use super::unfinished::{forget_file, partial_work, reserve_file};
 
 /// Suffix of an export file that is still being written.
 pub(super) const PART_SUFFIX: &str = ".upriv-part";
+
+/// The name `file_name` is written under. Its random piece is this export's
+/// alone, so nothing else ever makes a file there: a sweep after a crash never
+/// meets a file of the person's under the name its record holds.
+fn partial_name(file_name: &str) -> String {
+    let piece = u32::from_le_bytes(crate::store::random_bytes());
+    format!("{file_name}.{piece:08x}{PART_SUFFIX}")
+}
 
 /// Refuse a folder inside a `.upriv`, including a picked Android tree whose
 /// address is, and a path that leads to no folder now.
@@ -59,13 +67,13 @@ impl ExportFile {
         Self {
             dir: dir.to_path_buf(),
             dest: dir.join(file_name),
-            partial: dir.join(format!("{file_name}{PART_SUFFIX}")),
+            partial: dir.join(partial_name(file_name)),
         }
     }
 
-    /// The file, or one still being written under its name, is already there.
+    /// A file already has the name.
     pub(super) fn is_taken(&self) -> bool {
-        self.dest.host_exists() || self.partial.host_exists()
+        self.dest.host_exists()
     }
 
     /// Flush the finished partial and give it its name ([`name_export`]). A
@@ -121,11 +129,10 @@ impl NumberedExportName {
         format!("{}.{}", self.stem(number), self.extension)
     }
 
-    /// The first number from `from` with neither a file nor a partial under
-    /// its name in `dir`.
+    /// The first number from `from` with no file under its name in `dir`.
     pub(super) fn first_free(&self, dir: &Path, from: u32) -> Result<u32> {
         (from.max(1)..=EXPORT_NAME_NUMBER_MAX)
-            .find(|&number| !ExportFile::new(dir, &self.file_name(number)).is_taken())
+            .find(|&number| !dir.join(self.file_name(number)).host_exists())
             .ok_or_else(|| {
                 std::io::Error::new(ErrorKind::AlreadyExists, "no free export file name").into()
             })
@@ -183,7 +190,7 @@ pub(super) struct NumberedExportTarget {
 impl NumberedExportTarget {
     pub(super) fn new(dest_dir: &Path, name: NumberedExportName) -> Result<Self> {
         let number = name.first_free(dest_dir, 1)?;
-        let partial = ExportFile::new(dest_dir, &name.file_name(number)).partial;
+        let partial = dest_dir.join(partial_name(&name.file_name(number)));
         Ok(Self {
             dir: dest_dir.to_path_buf(),
             name,
@@ -291,8 +298,8 @@ pub(super) fn no_room(error: UprivError) -> UprivError {
     }
 }
 
-/// `taken` for an `AlreadyExists` failure of [`ExportFile::install`] or of the
-/// partial's `create_new`; any other error as it is.
+/// `taken` for an `AlreadyExists` failure of [`ExportFile::install`]; any other
+/// error as it is.
 pub(super) fn name_taken_as(error: UprivError, taken: impl FnOnce() -> UprivError) -> UprivError {
     match error {
         UprivError::Io(io) if io.kind() == ErrorKind::AlreadyExists => taken(),
@@ -347,13 +354,28 @@ mod tests {
     }
 
     #[test]
-    fn a_file_or_a_partial_under_the_name_takes_it_and_install_never_replaces() {
+    fn two_exports_to_one_name_never_share_a_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = || NumberedExportName::new("Notes-upriv", "zip");
+        let partials = [0; 2].map(|_| NumberedExportTarget::new(dir.path(), name()).unwrap());
+        assert_eq!(partials[0].stem(), partials[1].stem());
+        assert_ne!(partials[0].partial, partials[1].partial);
+        for target in partials {
+            let partial = target.partial.file_name().unwrap().to_str().unwrap();
+            let piece = partial.strip_prefix("Notes-upriv.zip.").unwrap();
+            let piece = piece.strip_suffix(PART_SUFFIX).unwrap();
+            assert!(piece.len() == 8 && piece.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
+    }
+
+    #[test]
+    fn a_file_under_the_name_takes_it_and_install_never_replaces() {
         let dir = tempfile::tempdir().unwrap();
         let file = ExportFile::new(dir.path(), "Notes.zip");
-        assert!(!file.is_taken());
         crate::host_fs::write(&file.partial, b"half").unwrap();
-        assert!(file.is_taken());
+        assert!(!file.is_taken());
         crate::host_fs::write(&file.dest, b"older").unwrap();
+        assert!(file.is_taken());
         let refused = file.install().map_err(|error| {
             name_taken_as(error, || {
                 UprivError::DataFolderExportNameTaken(file.dest.clone())
@@ -376,8 +398,7 @@ mod tests {
         assert_eq!(name.first_free(dir.path(), 1).unwrap(), 1);
 
         crate::host_fs::write(dir.path().join("My notes-upriv.zip"), b"older").unwrap();
-        // A copy still being written holds its name too.
-        crate::host_fs::write(dir.path().join("My notes-upriv_2.zip.upriv-part"), b"half").unwrap();
+        crate::host_fs::write(dir.path().join("My notes-upriv_2.zip"), b"older").unwrap();
         assert_eq!(name.first_free(dir.path(), 1).unwrap(), 3);
         let target = NumberedExportTarget::new(dir.path(), name).unwrap();
         assert_eq!(target.stem(), "My notes-upriv_3");
@@ -387,7 +408,7 @@ mod tests {
     fn a_file_that_arrives_meanwhile_moves_the_export_to_the_next_number() {
         let dir = tempfile::tempdir().unwrap();
         let name = NumberedExportName::new("My notes-sevenzip", "7z");
-        let partial = dir.path().join("My notes-sevenzip.7z.upriv-part");
+        let partial = dir.path().join(partial_name("My notes-sevenzip.7z"));
         crate::host_fs::write(&partial, b"export").unwrap();
         crate::host_fs::write(dir.path().join("My notes-sevenzip.7z"), b"arrived").unwrap();
 
@@ -438,7 +459,7 @@ mod tests {
     fn an_export_takes_its_name_in_a_folder_with_plain_renames_only() {
         let dir = tempfile::tempdir().unwrap();
         let name = NumberedExportName::new("Notes", "7z");
-        let partial = dir.path().join("Notes.7z.upriv-part");
+        let partial = dir.path().join(partial_name("Notes.7z"));
         crate::host_fs::write(&partial, b"export").unwrap();
         crate::host_fs::write(dir.path().join("Notes.7z"), b"arrived").unwrap();
         let (dest, number) = crate::host_fs::with_plain_renames_only(|| {

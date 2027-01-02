@@ -74,8 +74,8 @@ const LOGS_DIR_NAME: &str = "logs";
 /// so the copy keeps the folder and leaves its files out.
 const RUNTIME_DIR_NAME: &str = "runtime";
 const COPY_BUFFER: usize = 256 * 1024;
-/// Longest zip name, in bytes of UTF-8. `<name>.zip.upriv-part` still fits the
-/// 255 a file name may hold on every system.
+/// Longest zip name, in bytes of UTF-8. `<name>.zip.<random>.upriv-part` still
+/// fits the 255 a file name may hold on every system.
 const DATA_FOLDER_ZIP_NAME_MAX_BYTES: usize = 200;
 
 /// What a data-folder zip holds besides `.upriv` with its settings,
@@ -395,10 +395,8 @@ fn write_data_folder_zip(
         .saturating_add(size.overhead)
         .saturating_add(ZIP_SLACK);
     require_export_room(&target.dir, needed)?;
-    // Another export may have taken this name since it was checked.
-    let taken = || UprivError::DataFolderExportNameTaken(target.dest.clone());
-    let (file, record) = reserve_file(root, UnfinishedWork::DataFolderExport, &target.partial, job)
-        .map_err(|e| name_taken_as(e, taken))?;
+    let (file, record) =
+        reserve_file(root, UnfinishedWork::DataFolderExport, &target.partial, job)?;
     let mut unread = BTreeMap::new();
     let installed = (|| {
         let written = write_zip(&tree, package, file, job)?;
@@ -414,9 +412,12 @@ fn write_data_folder_zip(
         // Every byte is in: the flush and the rename finish, and a stop from
         // here on is refused rather than taken and then ignored.
         job.final_step()?;
-        target
-            .install()
-            .map_err(|error| name_taken_as(error, taken))
+        // A file may have taken this name since it was checked.
+        target.install().map_err(|error| {
+            name_taken_as(error, || {
+                UprivError::DataFolderExportNameTaken(target.dest.clone())
+            })
+        })
     })();
     let partial_gone = installed.is_ok()
         || clear_export(
@@ -1767,23 +1768,6 @@ mod tests {
         assert_eq!(crate::host_fs::read(&existing).unwrap(), b"kept");
         assert_eq!(entry_count(dest.path()), 1);
         assert!(job_status(&job).is_none());
-
-        // A zip of that name still being written holds the name too.
-        let other = tempfile::tempdir().unwrap();
-        let partial = other.path().join(format!("{NAME}.zip{PART_SUFFIX}"));
-        crate::host_fs::write(&partial, "half").unwrap();
-        assert!(matches!(
-            export_data_folder_at(
-                &root,
-                false,
-                other.path(),
-                NAME,
-                include(true),
-                &test_job_id()
-            ),
-            Err(UprivError::DataFolderExportNameTaken(_))
-        ));
-        assert_eq!(crate::host_fs::read(&partial).unwrap(), b"half");
     }
 
     #[test]
@@ -1792,7 +1776,7 @@ mod tests {
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let target = ZipTarget::new(dest.path(), NAME);
-        crate::host_fs::write(&target.file.partial, "another export").unwrap();
+        crate::host_fs::write(&target.file.dest, "another export").unwrap();
         let job = Job::start(&test_job_id()).unwrap();
         let _held = hold_data_folder(&root, false).unwrap();
         assert!(matches!(
@@ -1800,9 +1784,11 @@ mod tests {
             Err(UprivError::DataFolderExportNameTaken(_))
         ));
         assert_eq!(
-            crate::host_fs::read(&target.file.partial).unwrap(),
+            crate::host_fs::read(&target.file.dest).unwrap(),
             b"another export"
         );
+        crate::vault::wait_for_partials();
+        assert!(!target.file.partial.exists());
     }
 
     #[test]
@@ -1812,7 +1798,7 @@ mod tests {
             "root.idx.enc.copy.tmp.9.1765400000000000000",
             "vault.header.old.41.7",
             "20260101000000-notes.zip.partial",
-            "upriv-2026-10-18-143012.zip.upriv-part",
+            "upriv-2026-10-18-143012.zip.3f9a1c7e.upriv-part",
         ] {
             assert!(is_transient_file(name), "{name}");
         }
