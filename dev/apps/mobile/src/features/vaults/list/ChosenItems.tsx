@@ -1,7 +1,7 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ChosenItemRow, ChosenKind } from "@upriv/shared";
 import { Icon } from "@/components/icons";
-import { Button, IconButton } from "@/components/ui";
+import { IconButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
@@ -12,23 +12,38 @@ interface ChosenItemsPickerProps {
   onPick: (kind: ChosenKind) => void;
 }
 
-/** Where a window that takes several files and folders is given them. */
+const PICKS = [
+  { kind: "file", labelKey: "chosen_items.files" },
+  { kind: "folder", labelKey: "chosen_items.folder" },
+] as const;
+
+/**
+ * Where a window that takes several files and folders is given them: two cards
+ * that share the width, whatever the letter size and the language.
+ */
 export function ChosenItemsPicker({ disabled, onPick }: ChosenItemsPickerProps) {
   const { t } = useTranslation();
+  const { colors } = useTheme();
   return (
-    <View style={styles.buttons}>
-      <Button
-        variant="secondary"
-        disabled={disabled}
-        onPress={() => onPick("file")}
-        label={t("chosen_items.files")}
-      />
-      <Button
-        variant="secondary"
-        disabled={disabled}
-        onPress={() => onPick("folder")}
-        label={t("chosen_items.folder")}
-      />
+    <View style={styles.picks}>
+      {PICKS.map(({ kind, labelKey }) => (
+        <Pressable
+          key={kind}
+          accessibilityRole="button"
+          accessibilityState={{ disabled }}
+          disabled={disabled}
+          onPress={() => onPick(kind)}
+          style={({ pressed }) => [
+            styles.pick,
+            { borderColor: colors.outlineVariant, backgroundColor: colors.surfaceContainer },
+            pressed ? styles.pressed : null,
+            disabled ? styles.disabled : null,
+          ]}
+        >
+          <Icon name={kind} size={22} color={colors.accent} />
+          <Text style={[styles.pickLabel, { color: colors.onSurface }]}>{t(labelKey)}</Text>
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -81,7 +96,21 @@ export function ChosenItemList({ items, disabled = false, onRemove }: ChosenItem
 }
 
 const styles = StyleSheet.create({
-  buttons: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  picks: { flexDirection: "row", gap: spacing.sm },
+  pick: {
+    flex: 1,
+    minHeight: 76,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.md,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+  },
+  pickLabel: { fontSize: 14, fontWeight: "600", textAlign: "center" },
+  pressed: { opacity: 0.85 },
+  disabled: { opacity: 0.45 },
   list: { borderWidth: 1, borderRadius: radii.lg },
   row: {
     flexDirection: "row",
