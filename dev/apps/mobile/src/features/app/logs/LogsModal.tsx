@@ -625,14 +625,12 @@ function LogFileRow({
           <Text style={typography.caption}>
             {formatIsoDate(entry.createdAt, dateFormat)}
             <Text> · </Text>
-            <Text style={typography.mono}>
-              {t("modal.logs.meta", {
-                lines: entry.lineCountExact
-                  ? String(entry.lineCount)
-                  : t("modal.logs.meta_lines_unknown"),
-                size: formatBytes(entry.sizeBytes),
-              })}
-            </Text>
+            {t("modal.logs.meta", {
+              lines: entry.lineCountExact
+                ? String(entry.lineCount)
+                : t("modal.logs.meta_lines_unknown"),
+              size: formatBytes(entry.sizeBytes),
+            })}
           </Text>
           {timedOut ? (
             <Text style={typography.caption} accessibilityRole="alert">
