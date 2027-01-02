@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, forwardRef } from "react";
 
-type IconButtonSize = "sm" | "md" | "row" | "path";
+type IconButtonSize = "sm" | "md" | "row" | "row-narrow" | "path";
 /** `row-action` = vault row icons; hover uses a step above row hover so it stays visible. */
 type IconButtonVariant = "default" | "ghost" | "row-action";
 
@@ -16,6 +16,8 @@ const sizeClass: Record<IconButtonSize, string> = {
   /** Match Button `size="md"` / `CONTROL_HEIGHT_MD`. */
   md: "h-[var(--control-height-md)] w-[var(--control-height-md)] min-h-[var(--control-height-md)] min-w-[var(--control-height-md)] rounded-xl",
   row: "h-11 min-h-11 w-11 min-w-11 rounded-xl",
+  /** On a narrow vault row they leave the width to the name and the date. */
+  "row-narrow": "h-11 min-h-11 w-9 min-w-9 rounded-xl",
 };
 
 const variantClass: Record<IconButtonVariant, string> = {

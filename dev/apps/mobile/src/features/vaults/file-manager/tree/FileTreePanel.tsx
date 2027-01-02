@@ -74,7 +74,7 @@ import {
   SkeletonBar,
 } from "@/components/ui";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
-import { Text } from "@/components/ui/Text";
+import { Text, textRow } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii } from "@/theme/tokens";
@@ -1751,6 +1751,7 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   nameRow: {
+    ...textRow,
     flex: 1,
     minWidth: 0,
     flexDirection: "row",

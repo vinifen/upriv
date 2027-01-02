@@ -4,9 +4,11 @@ import {
   vaultRowWhen,
   vaultRowButtonTwoStep,
   vaultRowClickLabelKey,
+  vaultRowHeight,
   vaultRowPresentation,
   vaultRowWorkClock,
   VAULT_ROW_DENSITY,
+  VAULT_ROW_MIN_PADDING_Y,
   type PlainRecordForget,
   type VaultListItem,
   type VaultListViewMode,
@@ -14,7 +16,7 @@ import {
 } from "@upriv/shared";
 import { Icon } from "@/components/icons";
 import { ElapsedTime } from "@/components/ui";
-import { Text } from "@/components/ui/Text";
+import { Text, textRow } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useRowArming } from "@upriv/shared/react";
 import { claimRowArmTouch } from "@/hooks/useRowArmingDismiss";
@@ -22,7 +24,7 @@ import { useTheme } from "@/theme";
 import { radii, spacing, vaultRowBoxShadow } from "@/theme/tokens";
 import { useVaultRowChrome } from "@/hooks/useVaultRowChrome";
 import { vaultToneIconColors, vaultToneRowSurface } from "@/theme/vault-status";
-import { ROW_MIN_PADDING_Y, vaultRowHeight, vaultRowLetterLimit } from "./lib/rowHeight";
+import { vaultRowLetterLimit } from "./lib/rowLetters";
 import { DropOverRing } from "./DropOverRing";
 import { VaultBackupsFollowLine } from "./VaultBackupsFollowLine";
 import { VaultDragHandle } from "./VaultDragHandle";
@@ -267,12 +269,10 @@ export function VaultRow({
         >
           {vault.displayName}
         </Text>
-        <View style={styles.titleMarks}>
-          <VaultPlaintextIndicator storageMode={vault.storageMode} />
-          <VaultLastOpenedIndicator active={isLastOpened} />
-          <VaultFileManagerIndicator vaultId={vault.id} />
-          <VaultHiddenIndicator hidden={vault.hidden} />
-        </View>
+        <VaultPlaintextIndicator storageMode={vault.storageMode} />
+        <VaultLastOpenedIndicator active={isLastOpened} />
+        <VaultFileManagerIndicator vaultId={vault.id} />
+        <VaultHiddenIndicator hidden={vault.hidden} />
       </View>
       <View style={[styles.metaRow, narrow ? styles.narrowMetaRow : null]}>
         <VaultStatusBadge
@@ -407,7 +407,7 @@ export function VaultRow({
         nested ? styles.memberRow : null,
         {
           minHeight: vaultRowHeight(density),
-          paddingVertical: ROW_MIN_PADDING_Y,
+          paddingVertical: VAULT_ROW_MIN_PADDING_Y,
           paddingRight: comfortable ? density.paddingX : 8,
           paddingLeft: showGrip ? (comfortable ? 8 : 0) : density.paddingX,
           boxShadow: vaultRowBoxShadow(theme),
@@ -476,8 +476,7 @@ const styles = StyleSheet.create({
   },
   rowPress: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center" },
   identity: { flex: 1, minWidth: 0, gap: 4, justifyContent: "center" },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
-  titleMarks: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8 },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, ...textRow },
   title: { flexShrink: 1, minWidth: 0, fontWeight: "600", includeFontPadding: false },
   /** The date goes under the status when both do not fit on one line. */
   metaRow: {
@@ -488,7 +487,14 @@ const styles = StyleSheet.create({
     rowGap: 2,
     minWidth: 0,
   },
-  metaWhen: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 },
+  metaWhen: {
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    ...textRow,
+  },
   meta: { flexShrink: 1, minWidth: 0 },
   avatarCircle: {
     borderRadius: radii.full,
@@ -513,6 +519,7 @@ const styles = StyleSheet.create({
   blockLock: { alignSelf: "stretch" },
   blockTitleRow: { flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 },
   blockTitleText: {
+    ...textRow,
     flex: 1,
     minWidth: 0,
     flexDirection: "row",

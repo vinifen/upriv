@@ -3,7 +3,10 @@ import { Icon } from "@/components/icons";
 import { ElapsedTime, rowMenuEvents } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
+  VAULT_ROW_DENSITY,
+  VAULT_ROW_MIN_PADDING_Y,
   vaultDisplayLetters,
+  vaultRowHeight,
   vaultRowWhen,
   vaultRowButtonTwoStep,
   vaultRowChrome,
@@ -118,13 +121,17 @@ export function VaultRow({
   const isLastOpened = appSettings.ui.last_opened_vault.trim() === vault.id;
   const density =
     viewMode === "blocks" ? vaultRowDensityClass.default : vaultRowDensityClass[viewMode];
-  const rowGap = viewMode === "large" ? "gap-4" : "gap-3";
+  const rowBox = {
+    minHeight: vaultRowHeight(VAULT_ROW_DENSITY[viewMode === "blocks" ? "default" : viewMode]),
+    paddingBlock: VAULT_ROW_MIN_PADDING_Y,
+  };
   const articleRef = useRef<HTMLElement>(null);
   const estimatedWidth = useMemo(listWidthEstimate, []);
   const rowWidth = useElementWidth(articleRef, estimatedWidth);
   // One line at every width: a narrow row drops the name circle and the
   // button labels, writes its status and date smaller, and the name truncates.
   const comfortable = vaultRowChrome(rowWidth) === "comfortable";
+  const partsGap = comfortable ? "gap-3" : "gap-1";
   const when = vaultRowWhen(vault, dateFormat, t, !comfortable);
   const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
 
@@ -150,11 +157,9 @@ export function VaultRow({
       ref={articleRef}
       {...vaultListDropKeyProps(dropKey)}
       className={[
-        "vault-row relative z-0 flex min-w-0 w-full flex-row items-center justify-between overflow-visible rounded-xl px-4 transition-[opacity,box-shadow,background-color]",
-        dragDisabled ? "pl-4" : "pl-2",
-        "pr-4 sm:pr-6",
-        rowGap,
-        density.article,
+        "vault-row relative z-0 flex min-w-0 w-full flex-row items-center justify-between overflow-visible rounded-xl transition-[opacity,box-shadow,background-color]",
+        comfortable ? "gap-3 pr-4" : "gap-1 pr-2",
+        dragDisabled ? "pl-4" : comfortable ? "pl-2" : "pl-0",
         vaultToneRowClass[tone],
         rowLabelKey ? "cursor-pointer" : "",
         isDragging ? "opacity-45" : "",
@@ -162,6 +167,7 @@ export function VaultRow({
       ]
         .filter(Boolean)
         .join(" ")}
+      style={rowBox}
       onClick={rowLabelKey ? activateRow : undefined}
       onKeyDown={(event) => {
         if (!rowLabelKey) return;
@@ -174,7 +180,7 @@ export function VaultRow({
       tabIndex={rowLabelKey ? 0 : undefined}
       aria-label={rowLabelKey ? t(rowLabelKey) : undefined}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+      <div className={["flex min-w-0 flex-1 items-center", partsGap].join(" ")}>
         {!dragDisabled ? (
           <VaultDragHandle
             disabled={dragHeld}
@@ -186,7 +192,7 @@ export function VaultRow({
             onPointerDragCancel={pointerDrag.onCancel}
           />
         ) : null}
-        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+        <div className={["flex min-w-0 flex-1 items-center", partsGap].join(" ")}>
           {comfortable ? (
             <div
               className={[
@@ -209,7 +215,7 @@ export function VaultRow({
               <span className="truncate" title={vault.displayName}>
                 {vault.displayName}
               </span>
-              <span className="flex shrink-0 items-center gap-2">
+              <span className="flex shrink-0 items-center gap-2 empty:hidden">
                 <VaultPlaintextIndicator storageMode={vault.storageMode} />
                 <VaultLastOpenedIndicator active={isLastOpened} />
                 <VaultFileManagerIndicator vaultId={vault.id} />
@@ -256,7 +262,9 @@ export function VaultRow({
       </div>
 
       <div
-        className="flex shrink-0 items-center justify-end gap-2"
+        className={["flex shrink-0 items-center justify-end", comfortable ? "gap-3" : "gap-2"].join(
+          " ",
+        )}
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
       >
@@ -264,6 +272,7 @@ export function VaultRow({
           vault={vault}
           pipelineListStatus={pipelineListStatus}
           includeLockAction={false}
+          narrow={!comfortable}
           onOpenBackups={onOpenBackups}
           onOpenVaultInfo={onOpenVaultInfo}
           onOpenSettings={onOpenSettings}

@@ -6,7 +6,7 @@ import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii } from "@/theme/tokens";
 import { vaultToneBadgeColors } from "@/theme/vault-status";
-import { STATUS_BADGE_PADDING_Y } from "./lib/rowHeight";
+import { STATUS_BADGE_PADDING_Y } from "./lib/rowLetters";
 
 interface VaultStatusBadgeProps {
   tone: VaultStatusTone;

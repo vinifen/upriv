@@ -58,3 +58,17 @@ export const VAULT_ROW_DENSITY = {
   compact: { paddingY: 16, paddingX: 16, titleSize: 16, icon: 32, iconLetters: 12 },
   blocks: { paddingY: 20, paddingX: 16, titleSize: 16, icon: 40, iconLetters: 14 },
 } as const;
+
+/** What a row keeps above and below its lines when it needs all its height. */
+export const VAULT_ROW_MIN_PADDING_Y = 8;
+
+/** A row's height, the same on every device, for a date beside the status or below it. */
+export function vaultRowHeight({
+  paddingY,
+  titleSize,
+}: {
+  paddingY: number;
+  titleSize: number;
+}): number {
+  return 2 * paddingY + Math.max(44, titleSize * 1.2 + 25);
+}

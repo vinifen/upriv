@@ -103,7 +103,7 @@ import {
 } from "@/components/ui";
 import {} from "@/components/settings";
 import { Icon } from "@/components/icons";
-import { Text } from "@/components/ui/Text";
+import { Text, textRow } from "@/components/ui/Text";
 import { DropOverRing } from "./DropOverRing";
 import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
@@ -1738,7 +1738,7 @@ const styles = StyleSheet.create({
   blockRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   blockCellFill: { flex: 1, minWidth: 0 },
   rowText: { flex: 1, gap: 4, minWidth: 0 },
-  groupTitleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  groupTitleRow: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, ...textRow },
   groupTitle: { flexShrink: 1, minWidth: 0 },
   rowTitle: { fontWeight: "600" },
 });

@@ -11,7 +11,7 @@ import {
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
 import { ScrimDismiss } from "@/components/ui/ScrimDismiss";
-import { Text } from "@/components/ui/Text";
+import { Text, textRow } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { modalShadow, radii, spacing } from "@/theme/tokens";
@@ -296,6 +296,7 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   titles: {
+    ...textRow,
     flex: 1,
     minWidth: 0,
     flexDirection: "row",

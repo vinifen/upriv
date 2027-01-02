@@ -7,6 +7,8 @@ import {
   vaultBlocksGroupColumnSpan,
   vaultBlocksGroupInnerColumns,
   vaultRowChrome,
+  vaultRowHeight,
+  VAULT_ROW_DENSITY,
 } from "../rowChrome";
 
 describe("vaultRowChrome", () => {
@@ -59,4 +61,10 @@ describe("vaultBlocksGroupInnerColumns", () => {
     expect(vaultBlocksGroupInnerColumns(5, 3)).toBe(3);
     expect(vaultBlocksGroupInnerColumns(2, 1)).toBe(1);
   });
+});
+
+it("keeps a row's height in step with its view", () => {
+  expect(vaultRowHeight(VAULT_ROW_DENSITY.default)).toBeCloseTo(94.6);
+  expect(vaultRowHeight(VAULT_ROW_DENSITY.compact)).toBeCloseTo(76.2);
+  expect(vaultRowHeight(VAULT_ROW_DENSITY.large)).toBeCloseTo(129);
 });

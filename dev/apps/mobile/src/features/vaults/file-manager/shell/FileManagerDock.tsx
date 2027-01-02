@@ -19,7 +19,7 @@ import {
 import { useOptimisticValue } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
-import { Text } from "@/components/ui/Text";
+import { Text, textRow } from "@/components/ui/Text";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -327,6 +327,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   chip: {
+    ...textRow,
     flexDirection: "row",
     flexWrap: "nowrap",
     alignItems: "center",

@@ -174,7 +174,7 @@ export function VaultBlockCard({
               </span>
             </div>
             <h3 className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-semibold leading-snug text-on-surface sm:text-base">
-              <span className="line-clamp-2 min-w-0 flex-1">{vault.displayName}</span>
+              <span className="line-clamp-2 min-w-0">{vault.displayName}</span>
               <VaultPlaintextIndicator storageMode={vault.storageMode} size={13} />
               <VaultLastOpenedIndicator active={isLastOpened} size={13} />
               <VaultFileManagerIndicator vaultId={vault.id} size={13} />
