@@ -644,8 +644,9 @@ export function FileTreePanel({ fm, active, renameFieldRef }: FileTreePanelProps
       {/*
         Search follows the label, apart from the actions. The label truncates
         first; once only its icon is left, the actions wrap by group (create,
-        import), under the search field. The actions change place, never the
-        field, so what is being typed keeps its focus.
+        import), under the search field, and the search button ends the label's
+        row. The actions change place, never the field, so what is being typed
+        keeps its focus.
       */}
       <View
         style={styles.toolbar}
@@ -657,7 +658,7 @@ export function FileTreePanel({ fm, active, renameFieldRef }: FileTreePanelProps
         }
       >
         <ExplorerToggle fm={fm} showLabel />
-        <View style={styles.toolbarSearch}>
+        <View style={[styles.toolbarSearch, toolbarWrapped ? null : styles.toolbarSearchGap]}>
           {osFolderAvailable ? (
             <Pressable
               accessibilityRole="button"
@@ -1709,8 +1710,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     flexShrink: 0,
-    marginRight: TOOLBAR_SEARCH_GAP,
   },
+  toolbarSearchGap: { marginRight: TOOLBAR_SEARCH_GAP },
   toolbarRefresh: {
     width: TOOL_BUTTON_SIZE,
     height: TOOL_BUTTON_SIZE,

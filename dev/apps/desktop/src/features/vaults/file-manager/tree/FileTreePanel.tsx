@@ -1185,11 +1185,19 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
         Refresh (when an unlocked folder is attached) and Search follow the
         label, apart from the actions. The label truncates first; once only its
         icon is left, the actions wrap by group (create, import) and spread
-        evenly across their own rows, under the search field.
+        evenly across their own rows, under the search field, and these two
+        buttons move to the right end of the label's row.
       */}
       <div className="flex shrink-0 flex-wrap items-center gap-y-0.5 px-1 pb-0.5 pt-1 [container-type:inline-size]">
         <ExplorerToggle fm={fm} showLabel />
-        <div className="mr-2 flex shrink-0">
+        <div
+          className={[
+            "mr-2 flex shrink-0",
+            fm.osFolderAvailable
+              ? "[@container(width<11rem)]:ml-auto [@container(width<11rem)]:mr-0"
+              : "[@container(width<9.5rem)]:ml-auto [@container(width<9.5rem)]:mr-0",
+          ].join(" ")}
+        >
           {fm.osFolderAvailable ? (
             <ExplorerToolButton
               icon="refresh"
