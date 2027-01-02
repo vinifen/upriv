@@ -18,7 +18,6 @@ import {
   previewSearchMatches,
   SECRET_FENCE_MASK,
   toggleMarkdownTask,
-  type MarkdownAlign,
   type MarkdownBlock,
   type MarkdownInline,
   type MarkdownListItem,
@@ -31,10 +30,16 @@ import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha } from "@/theme/tokens";
+import { useColumnWidths } from "./useColumnWidths";
 
 const COPIED_MS = 1600;
 /** Space kept above a block the view scrolls to. */
 const REVEAL_MARGIN = 8;
+const CELL_MIN_WIDTH = 72;
+const CELL_PADDING_X = 8;
+/** What a table's cell holds beside its text: the room and the line on each side. */
+const CELL_ROOM = 2 * (CELL_PADDING_X + StyleSheet.hairlineWidth);
+const CELL_SIDE = { left: "flex-start", center: "center", right: "flex-end" } as const;
 
 interface MarkdownPreviewProps {
   markdown: string;
@@ -489,58 +494,51 @@ function TableBlock({
   path: string;
 }) {
   const { colors } = actions;
-  const border = { borderColor: colors.outlineVariant };
+  const rows = [block.header, ...block.rows];
+  const { widths, measure } = useColumnWidths(rows.length, block.header.length);
   return (
     <ScrollView horizontal style={styles.tableScroll}>
       <View>
-        <View style={styles.tableRow}>
-          {block.header.map((cell, index) => (
-            <View
-              key={`${path}-h-${index}`}
-              style={[styles.cell, border, { backgroundColor: colors.surfaceContainerHighest }]}
-            >
-              <Text
-                style={[
-                  styles.cellText,
-                  alignStyle(block.align[index] ?? null),
-                  { color: colors.onSurface },
-                ]}
-              >
-                <Inlines nodes={cell} actions={actions} keyPrefix={`${path}-h-${index}`} />
-              </Text>
-            </View>
-          ))}
-        </View>
-        {block.rows.map((row, rowIndex) => (
-          <View key={`${path}-r-${rowIndex}`} style={styles.tableRow}>
-            {row.map((cell, index) => (
-              <View key={`${path}-${rowIndex}-${index}`} style={[styles.cell, border]}>
-                <Text
+        {rows.map((row, rowIndex) => (
+          <View key={`${path}-${rowIndex}`} style={styles.tableRow}>
+            {row.map((cell, index) => {
+              const align = block.align[index] ?? null;
+              return (
+                <View
+                  key={`${path}-${rowIndex}-${index}`}
                   style={[
-                    styles.cellText,
-                    alignStyle(block.align[index] ?? null),
-                    { color: colors.onSurface },
+                    styles.cell,
+                    {
+                      minWidth: Math.max(CELL_MIN_WIDTH, (widths[index] ?? 0) + CELL_ROOM),
+                      alignItems: CELL_SIDE[align ?? "left"],
+                      borderColor: colors.outlineVariant,
+                    },
+                    rowIndex === 0 ? { backgroundColor: colors.surfaceContainerHighest } : null,
                   ]}
                 >
-                  <Inlines
-                    nodes={cell}
-                    actions={actions}
-                    keyPrefix={`${path}-${rowIndex}-${index}`}
-                  />
-                </Text>
-              </View>
-            ))}
+                  <Text
+                    onLayout={({ nativeEvent }) =>
+                      measure(rowIndex, index, Math.ceil(nativeEvent.layout.width))
+                    }
+                    style={[
+                      styles.cellText,
+                      { textAlign: align ?? "left", color: colors.onSurface },
+                    ]}
+                  >
+                    <Inlines
+                      nodes={cell}
+                      actions={actions}
+                      keyPrefix={`${path}-${rowIndex}-${index}`}
+                    />
+                  </Text>
+                </View>
+              );
+            })}
           </View>
         ))}
       </View>
     </ScrollView>
   );
-}
-
-function alignStyle(align: MarkdownAlign) {
-  if (align === "center") return { textAlign: "center" as const };
-  if (align === "right") return { textAlign: "right" as const };
-  return { textAlign: "left" as const };
 }
 
 /** `node`'s text with its search matches marked; the current one stronger. */
@@ -811,9 +809,8 @@ const styles = StyleSheet.create({
   tableRow: { flexDirection: "row" },
   cell: {
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 8,
+    paddingHorizontal: CELL_PADDING_X,
     paddingVertical: 4,
-    minWidth: 72,
   },
   cellText: { fontSize: 14, lineHeight: 20 },
   rule: { height: StyleSheet.hairlineWidth, marginVertical: 8 },
