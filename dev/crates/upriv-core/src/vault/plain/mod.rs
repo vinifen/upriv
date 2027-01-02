@@ -146,7 +146,7 @@ impl PlainSession {
     ) -> Self {
         Self {
             bridge: crate::host_fs::is_bridge_path(&folder),
-            previews: ExplorerPreviews::of(&folder),
+            previews: ExplorerPreviews::default(),
             folder,
             anchor: None,
             token,

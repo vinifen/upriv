@@ -1,12 +1,19 @@
 //! Explorer's previews of a plain-text folder's files and folders.
 //!
 //! Explorer keeps them in `thumbcache_*.db`, one file per size, and an entry
-//! stays there after its file is gone. It names no path: its number is made
-//! from the drive, the file's own number, its extension, and its write time.
-//! So the numbers are noted while the folder is there, with no file opened
-//! for it, and after the close the bytes of each entry that has one of them
-//! are overwritten in place. The entry itself stays: nothing asks for it
-//! again, and Explorer goes on using the file.
+//! stays there after its file is gone, a file of a network folder too. It
+//! names no path: its number is made from the drive, the file's own number,
+//! its extension, and its write time, or, for a folder of a FAT or exFAT
+//! drive, from the drive's name and the folder's path. So the numbers are
+//! noted while the folder is there, with no file opened for it, and after the
+//! close the bytes of each entry that has one of them are overwritten in
+//! place. The entry itself stays: nothing asks for it again, and Explorer goes
+//! on using the file.
+//!
+//! A folder's write time changes with each thing made in it, and NTFS brings
+//! it to the listing Explorer reads only once somebody opens the folder. So a
+//! folder's preview may carry any earlier one: the time the folder was made,
+//! or the time something in it was made, which NTFS gives to both.
 //!
 //! The files Upriv writes there carry a mark that keeps Explorer from drawing
 //! them (`residue::exclude_file`). This is for the ones other apps save, for
@@ -19,10 +26,20 @@ use std::path::Path;
 #[cfg(windows)]
 #[derive(Default)]
 pub(super) struct ExplorerPreviews {
-    /// The drive's GUID, as Windows keeps it in memory. `None` on a network
-    /// folder, which has none.
-    volume: Option<[u8; 16]>,
+    /// The one [`Self::note_folders`] found. `None` when it did not answer.
+    drive: Option<Drive>,
     numbers: std::collections::HashSet<u64>,
+    /// Numbers of folders, still without their suffix ([`folder_numbers`]).
+    folders: std::collections::HashSet<u64>,
+}
+
+/// What Explorer tells a drive by.
+#[cfg(any(windows, test))]
+struct Drive {
+    /// As Windows keeps it in memory. A network folder has none.
+    guid: Option<[u8; 16]>,
+    serial: u32,
+    label: Vec<u16>,
 }
 
 /// The numbers a folder's preview may have: Windows 10 adds nothing, Windows
@@ -32,41 +49,80 @@ const FOLDER_SUFFIXES: u32 = 16;
 
 /// Every step of Explorer's number, over the bytes of `data`.
 #[cfg(any(windows, test))]
-fn mix(number: u64, data: &[u8]) -> u64 {
-    data.iter().fold(number, |number, byte| {
+fn mix(number: u64, data: impl IntoIterator<Item = u8>) -> u64 {
+    data.into_iter().fold(number, |number, byte| {
         number
             .wrapping_mul(0x820)
-            .wrapping_add(u64::from(*byte))
+            .wrapping_add(u64::from(byte))
             .wrapping_add(number >> 2)
             ^ number
     })
 }
 
-/// The number of the preview of a file: its drive, its number there, the
-/// extension of its name, and its write time (100 ns ticks since 1601). A
-/// folder's starts the same way ([`folder_numbers`]).
 #[cfg(any(windows, test))]
-fn preview_number(volume: &[u8; 16], index: u64, name: &str, written: u64) -> u64 {
-    const START: u64 = 0x95E7_29BA_2C37_FD21;
+fn utf16_bytes(units: impl IntoIterator<Item = u16>) -> impl Iterator<Item = u8> {
+    units.into_iter().flat_map(u16::to_le_bytes)
+}
+
+#[cfg(any(windows, test))]
+impl Drive {
+    /// Where a file's number may start. The path the person opened the folder
+    /// by decides it: the drive's GUID; the serial number and the label, on a
+    /// letter that leads to a network folder; or nothing of the drive, on a
+    /// network path. A letter `subst` made takes either of the last two.
+    fn starts(&self) -> impl Iterator<Item = u64> {
+        const START: u64 = 0x95E7_29BA_2C37_FD21;
+        let by_serial = mix(START, self.serial.to_le_bytes());
+        let by_label = mix(by_serial, utf16_bytes(self.label.iter().copied()));
+        let by_guid = self.guid.map(|guid| mix(START, guid));
+        by_guid.into_iter().chain([by_label, START])
+    }
+
+    /// The number of a folder of a FAT or exFAT drive, which Explorer makes
+    /// from its path there, in upper case and with no `\` in front.
+    fn folder_path_number(&self, path: &[u16]) -> u64 {
+        /// Where a write time would go.
+        const NO_TIME: [u8; 8] = [0; 8];
+        let serial = format!("?{:x}?", self.serial);
+        let drive = self.label.iter().copied().chain(serial.encode_utf16());
+        crc64(utf16_bytes(drive.chain(path.iter().copied())).chain(NO_TIME))
+    }
+}
+
+/// The CRC Explorer uses: reflected, from all ones, with nothing at the end.
+#[cfg(any(windows, test))]
+fn crc64(data: impl Iterator<Item = u8>) -> u64 {
+    const POLYNOMIAL: u64 = 0x92C6_4265_D321_39A4;
+    data.fold(u64::MAX, |crc, byte| {
+        (0..8).fold(crc ^ u64::from(byte), |crc, _| {
+            crc >> 1 ^ (POLYNOMIAL * (crc & 1))
+        })
+    })
+}
+
+/// The number of the preview of a file: where it starts ([`Drive::starts`]),
+/// its number on the drive, the extension of its name, and its write time
+/// (100 ns ticks since 1601). A folder's starts the same way
+/// ([`folder_numbers`]).
+#[cfg(any(windows, test))]
+fn preview_number(start: u64, index: u64, name: &str, written: u64) -> u64 {
     const TICKS_PER_SECOND: u64 = 10_000_000;
-    let number = mix(mix(START, volume), &index.to_le_bytes());
-    let number = extension(name)
-        .encode_utf16()
-        .fold(number, |number, unit| mix(number, &unit.to_le_bytes()));
+    let number = mix(start, index.to_le_bytes());
+    let number = mix(number, utf16_bytes(extension(name).encode_utf16()));
     // The time in the two-second steps of DOS, rounded up, then what the
     // rounding added, when it added something.
     let seconds = written.div_ceil(2 * TICKS_PER_SECOND) * 2;
-    let number = mix(number, &dos_time(seconds).to_le_bytes());
+    let number = mix(number, dos_time(seconds).to_le_bytes());
     match seconds * TICKS_PER_SECOND - written {
         0 => number,
-        added => mix(number, &(added as u32).to_le_bytes()),
+        added => mix(number, (added as u32).to_le_bytes()),
     }
 }
 
 #[cfg(any(windows, test))]
 fn folder_numbers(number: u64) -> impl Iterator<Item = u64> {
     std::iter::once(number)
-        .chain((0..FOLDER_SUFFIXES).map(move |suffix| mix(number, &suffix.to_le_bytes())))
+        .chain((0..FOLDER_SUFFIXES).map(move |suffix| mix(number, suffix.to_le_bytes())))
 }
 
 /// With its dot, the way the Shell finds it: a space after the last dot means
@@ -164,18 +220,13 @@ where
 
 #[cfg(windows)]
 impl ExplorerPreviews {
-    /// For the files of `folder`, on its drive.
-    pub(super) fn of(folder: &Path) -> Self {
-        Self {
-            volume: volume_guid(folder),
-            numbers: Default::default(),
-        }
-    }
-
     pub(super) fn note_file(&mut self, rel: &str, stamp: &super::disk::DiskStamp) {
+        const TICKS_TO_UNIX_EPOCH: i128 = 116_444_736_000_000_000;
         let name = rel.rsplit('/').next().unwrap_or(rel);
-        if let Some(number) = self.number(name, stamp) {
-            self.numbers.insert(number);
+        let written = u64::try_from(stamp.modified / 100 + TICKS_TO_UNIX_EPOCH);
+        if let (Some((_, index)), Ok(written)) = (stamp.inode, written) {
+            let numbers = self.numbers_of(name, index, written);
+            self.numbers.extend(numbers);
         }
     }
 
@@ -190,58 +241,80 @@ impl ExplorerPreviews {
     /// What another look at the same folder noted.
     pub(super) fn add(&mut self, seen: Self) {
         self.numbers.extend(seen.numbers);
+        self.folders.extend(seen.folders);
     }
 
     /// `folder`, every folder in it, and the one that holds it: Explorer draws
-    /// a folder with the pictures inside.
+    /// a folder with the pictures inside. Comes before the files, since it
+    /// finds the drive they are on.
     pub(super) fn note_folders(&mut self, folder: &Path) {
-        if self.volume.is_none() {
+        self.drive = Drive::of(folder);
+        if self.drive.is_none() {
             return;
-        }
-        if let Some(parent) = folder.parent() {
-            self.note_folder(parent);
         }
         let mut left = super::disk::MAX_SCAN_ENTRIES;
+        if let Some(parent) = folder.parent() {
+            self.note_folder(parent, &mut left);
+        }
         let mut pending = vec![folder.to_path_buf()];
         while let Some(dir) = pending.pop() {
-            self.note_folder(&dir);
-            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                // A link or junction is not a folder here.
-                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    pending.push(entry.path());
-                }
-                left -= 1;
-                if left == 0 {
-                    return;
-                }
+            pending.extend(self.note_folder(&dir, &mut left));
+        }
+    }
+
+    /// Answers the folders in it. `left` is how many entries may still be read.
+    fn note_folder(&mut self, folder: &Path, left: &mut usize) -> Vec<std::path::PathBuf> {
+        use crate::host_fs::{windows_file_info, windows_open_attributes};
+        use std::os::windows::fs::MetadataExt;
+        let (mut inside, mut times) = (Vec::new(), Vec::new());
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            if *left == 0 {
+                break;
+            }
+            *left -= 1;
+            // The listing holds this, so nothing is opened for it.
+            let Ok(listed) = entry.metadata() else {
+                continue;
+            };
+            times.push(listed.creation_time());
+            // A link or junction is not a folder here.
+            if listed.is_dir() {
+                inside.push(entry.path());
             }
         }
-    }
-
-    fn note_folder(&mut self, folder: &Path) {
-        use crate::host_fs::{windows_file_info, windows_open_attributes};
-        let info = windows_open_attributes(folder).and_then(|dir| windows_file_info(&dir));
-        let (Ok(info), Some(name)) = (info, folder.file_name()) else {
-            return;
+        let (Ok(dir), Some(name)) = (windows_open_attributes(folder), folder.file_name()) else {
+            return inside;
         };
-        let stamp = super::disk::stamp_of_info(&info);
-        if let Some(number) = self.number(&name.to_string_lossy(), &stamp) {
-            self.numbers.extend(folder_numbers(number));
+        if let Ok(info) = windows_file_info(&dir) {
+            times.extend([info.created, info.last_write].map(|time| time as u64));
+            let name = name.to_string_lossy();
+            for written in times {
+                let numbers = self.numbers_of(&name, info.index, written);
+                self.folders.extend(numbers);
+            }
         }
+        if let (Some(drive), Some(path)) = (&self.drive, path_on_drive(&dir)) {
+            self.numbers
+                .insert(drive.folder_path_number(&upper_case(&path)));
+        }
+        inside
     }
 
-    fn number(&self, name: &str, stamp: &super::disk::DiskStamp) -> Option<u64> {
-        const TICKS_TO_UNIX_EPOCH: i128 = 116_444_736_000_000_000;
-        let (_, index) = stamp.inode?;
-        let written = u64::try_from(stamp.modified / 100 + TICKS_TO_UNIX_EPOCH).ok()?;
-        Some(preview_number(self.volume.as_ref()?, index, name, written))
+    /// One for each way the person may have opened the folder.
+    fn numbers_of(&self, name: &str, index: u64, written: u64) -> Vec<u64> {
+        let starts = self.drive.iter().flat_map(Drive::starts);
+        starts
+            .map(|start| preview_number(start, index, name, written))
+            .collect()
     }
 
     /// Overwrite the previews noted here.
-    pub(super) fn overwrite(self) {
+    pub(super) fn overwrite(mut self) {
         use std::os::windows::fs::OpenOptionsExt;
         const SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
         const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        self.numbers
+            .extend(self.folders.iter().copied().flat_map(folder_numbers));
         let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|_| !self.numbers.is_empty())
         else {
             return;
@@ -289,6 +362,124 @@ impl ExplorerPreviews {
     }
 }
 
+#[cfg(windows)]
+impl Drive {
+    /// The one `folder` is on.
+    fn of(folder: &Path) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        /// The longest the call answers, with its NUL (`MAX_PATH + 1`).
+        const LABEL_ROOM: usize = 261;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetVolumeInformationByHandleW(
+                file: *mut core::ffi::c_void,
+                label: *mut u16,
+                label_size: u32,
+                serial: *mut u32,
+                max_component: *mut u32,
+                flags: *mut u32,
+                fs_name: *mut u16,
+                fs_name_size: u32,
+            ) -> i32;
+        }
+        let dir = crate::host_fs::windows_open_attributes(folder).ok()?;
+        let (mut label, mut serial) = ([0u16; LABEL_ROOM], 0u32);
+        let answered = unsafe {
+            GetVolumeInformationByHandleW(
+                dir.as_raw_handle(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                &mut serial,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            )
+        } != 0;
+        let end = label.iter().position(|unit| *unit == 0)?;
+        answered.then(|| Self {
+            guid: volume_guid(folder),
+            serial,
+            label: label[..end].to_vec(),
+        })
+    }
+}
+
+/// Where an open folder is on its drive, with no `\` in front.
+#[cfg(windows)]
+fn path_on_drive(dir: &std::fs::File) -> Option<Vec<u16>> {
+    use std::os::windows::io::AsRawHandle;
+    const VOLUME_NAME_NONE: u32 = 0x4;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFinalPathNameByHandleW(
+            file: *mut core::ffi::c_void,
+            path: *mut u16,
+            path_size: u32,
+            flags: u32,
+        ) -> u32;
+    }
+    let mut path = vec![0u16; 512];
+    loop {
+        let room = path.len();
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                dir.as_raw_handle(),
+                path.as_mut_ptr(),
+                room as u32,
+                VOLUME_NAME_NONE,
+            )
+        } as usize;
+        match len {
+            0 => return None,
+            // It did not fit, and this is the room it needs.
+            len if len >= room => path.resize(len + 1, 0),
+            len => {
+                path.truncate(len);
+                let front = usize::from(path[0] == u16::from(b'\\'));
+                return Some(path.split_off(front));
+            }
+        }
+    }
+}
+
+/// The way Explorer does it, the same in every language of Windows.
+#[cfg(windows)]
+fn upper_case(text: &[u16]) -> Vec<u16> {
+    const LCMAP_UPPERCASE: u32 = 0x200;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LCMapStringEx(
+            locale: *const u16,
+            flags: u32,
+            text: *const u16,
+            text_len: i32,
+            mapped: *mut u16,
+            mapped_len: i32,
+            version: *const core::ffi::c_void,
+            reserved: *const core::ffi::c_void,
+            sort: isize,
+        ) -> i32;
+    }
+    // An empty name is the invariant locale, which changes no length.
+    let invariant = [0u16];
+    let mut mapped = vec![0u16; text.len()];
+    unsafe {
+        LCMapStringEx(
+            invariant.as_ptr(),
+            LCMAP_UPPERCASE,
+            text.as_ptr(),
+            text.len() as i32,
+            mapped.as_mut_ptr(),
+            mapped.len() as i32,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    mapped
+}
+
 /// The GUID of the drive `folder` is on.
 #[cfg(windows)]
 fn volume_guid(folder: &Path) -> Option<[u8; 16]> {
@@ -322,14 +513,10 @@ fn volume_guid(folder: &Path) -> Option<[u8; 16]> {
 /// (`mount::thumbnails`).
 #[cfg(not(windows))]
 #[derive(Default)]
-pub(super) struct ExplorerPreviews;
+pub(super) struct ExplorerPreviews {}
 
 #[cfg(not(windows))]
 impl ExplorerPreviews {
-    pub(super) fn of(_folder: &std::path::Path) -> Self {
-        Self
-    }
-
     pub(super) fn note_file(&mut self, _rel: &str, _stamp: &super::disk::DiskStamp) {}
 
     pub(super) fn note_scan(&mut self, _scan: &super::disk::Scan) {}
@@ -346,64 +533,160 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    fn volume(guid: &str) -> [u8; 16] {
-        uuid::Uuid::parse_str(guid).unwrap().to_bytes_le()
+    fn drive(guid: Option<&str>, serial: u32, label: &str) -> Drive {
+        Drive {
+            guid: guid.map(|guid| uuid::Uuid::parse_str(guid).unwrap().to_bytes_le()),
+            serial,
+            label: label.encode_utf16().collect(),
+        }
     }
 
-    fn number(bytes: [u8; 8]) -> u64 {
-        u64::from_le_bytes(bytes)
+    /// Every number of a file, and of a folder.
+    fn file_numbers(drive: &Drive, index: u64, name: &str, written: u64) -> Vec<u64> {
+        let number = |start| preview_number(start, index, name, written);
+        drive.starts().map(number).collect()
     }
 
-    /// The expected numbers are what `IThumbnailCache` answered on each system.
+    fn folder_numbers_of(drive: &Drive, index: u64, name: &str, written: u64) -> Vec<u64> {
+        let numbers = file_numbers(drive, index, name, written);
+        numbers.into_iter().flat_map(folder_numbers).collect()
+    }
+
+    fn by_path(label: &str, serial: u32, path: &str) -> u64 {
+        drive(None, serial, label).folder_path_number(&path.encode_utf16().collect::<Vec<_>>())
+    }
+
+    // The expected numbers, written as the bytes Windows answers, are what
+    // `IThumbnailCache` gave on each system.
+
     #[test]
     fn the_numbers_are_the_ones_windows_10_and_11_give() {
-        let eleven = volume("f0afa6f3-27cc-42e6-8df8-6c99694dae90");
-        assert_eq!(
-            preview_number(
-                &eleven,
-                0x0004_0000_0000_017f,
-                "L1.jpg",
-                134_430_229_838_299_628
-            ),
-            number([0xD3, 0xD3, 0xC5, 0x36, 0xED, 0xF3, 0x32, 0xD7])
+        let eleven = drive(
+            Some("f0afa6f3-27cc-42e6-8df8-6c99694dae90"),
+            0x1226_9F66,
+            "Windows",
         );
+        let photo = file_numbers(
+            &eleven,
+            0x0004_0000_0000_017F,
+            "L1.jpg",
+            134_430_229_838_299_628,
+        );
+        assert!(photo.contains(&0xD3D3_C536_EDF3_32D7u64.swap_bytes()));
         // A write time on a two-second step, whatever the name but its end.
-        assert_eq!(
-            preview_number(
-                &eleven,
-                0x0005_0000_0000_0721,
-                "EXACT.jpg",
-                134_225_248_900_000_000
-            ),
-            number([0x01, 0xE5, 0xAB, 0x8C, 0x20, 0x2F, 0x79, 0x48])
+        let exact = file_numbers(
+            &eleven,
+            0x0005_0000_0000_0721,
+            "EXACT.jpg",
+            134_225_248_900_000_000,
         );
-        let folder = preview_number(
+        assert!(exact.contains(&0x01E5_AB8C_202F_7948u64.swap_bytes()));
+        let folder = folder_numbers_of(
             &eleven,
             0x0003_0000_0000_0918,
             "plain",
             134_430_236_991_993_892,
         );
-        let expected = number([0x40, 0x22, 0x35, 0x13, 0x4C, 0x6F, 0x30, 0x97]);
-        assert!(folder_numbers(folder).any(|number| number == expected));
+        assert!(folder.contains(&0x4022_3513_4C6F_3097u64.swap_bytes()));
 
-        let ten = volume("c775a0c2-81ce-417a-b081-ca835d5d9872");
-        assert_eq!(
-            preview_number(
-                &ten,
-                0x0002_0000_0001_9cac,
-                "B1.jpg",
-                134_430_238_871_119_387
-            ),
-            number([0xA7, 0x74, 0x05, 0xFE, 0x7E, 0x30, 0xAE, 0x0C])
-        );
-        let folder = preview_number(
+        let ten = drive(Some("c775a0c2-81ce-417a-b081-ca835d5d9872"), 0, "");
+        let photo = file_numbers(
             &ten,
-            0x0002_0000_0001_9cae,
+            0x0002_0000_0001_9CAC,
+            "B1.jpg",
+            134_430_238_871_119_387,
+        );
+        assert!(photo.contains(&0xA774_05FE_7E30_AE0Cu64.swap_bytes()));
+        let folder = folder_numbers_of(
+            &ten,
+            0x0002_0000_0001_9CAE,
             "on.ly",
             134_430_238_941_275_558,
         );
-        let expected = number([0x78, 0x19, 0xF1, 0xD6, 0xB7, 0xE3, 0x3C, 0x95]);
-        assert!(folder_numbers(folder).any(|number| number == expected));
+        assert!(folder.contains(&0x7819_F1D6_B7E3_3C95u64.swap_bytes()));
+    }
+
+    #[test]
+    fn a_network_folder_is_known_by_its_letter_and_by_its_network_path() {
+        let share = drive(None, 0x1226_9F66, "Windows");
+        let written = 132_331_470_100_000_000;
+        let photo = file_numbers(&share, 0x0003_0000_0000_0516, "b.png", written);
+        let folder = folder_numbers_of(&share, 0x0006_0000_0000_0514, "F", written);
+        // `Z:\d`, then `\\localhost\t\d`.
+        for number in [0x12EE_CA7A_132B_20C2u64, 0x6773_531B_B8B3_DFAB] {
+            assert!(photo.contains(&number.swap_bytes()), "{number:x}");
+        }
+        for number in [0x118A_F6C7_8995_EE64u64, 0x4809_5BB6_7AD1_EF02] {
+            assert!(folder.contains(&number.swap_bytes()), "{number:x}");
+        }
+    }
+
+    #[test]
+    fn a_folder_of_a_fat_or_exfat_drive_is_known_by_its_path() {
+        for (label, serial, path, number) in [
+            (
+                "TEST",
+                0xEC00_D136,
+                "FORM\\UM.DOIS",
+                0x89AC_ED85_FE6D_D4B1u64,
+            ),
+            ("TEST", 0x1, "E\\F", 0x6527_6B71_6408_A0C1),
+            ("", 0x1234_5678, "E\\F", 0xD330_A314_B7D7_6009),
+            // A label keeps its case.
+            ("a$1", 0xF07C_BF1F, "CASOS\\É ÇÃO", 0xDD09_9B26_E50D_BEDB),
+        ] {
+            assert_eq!(by_path(label, serial, path), number.swap_bytes(), "{path}");
+        }
+        // Its files are known as anywhere else.
+        let exfat = drive(
+            Some("1087fd6f-0000-0000-0000-010000000000"),
+            0xEC00_D136,
+            "TEST",
+        );
+        let photo = file_numbers(&exfat, 0x14_0000, "p.png", 134_433_190_480_000_000);
+        assert!(photo.contains(&0xA3B9_DC91_2099_4FC0u64.swap_bytes()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_is_noted_by_every_write_time_it_had() {
+        use crate::host_fs::{windows_file_info, windows_open_attributes};
+        let info_of = |path: &Path| windows_file_info(&windows_open_attributes(path).unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("Férias");
+        let photo = folder.join("a.png");
+        let mut written = Vec::new();
+        let steps: [&dyn Fn() -> std::io::Result<()>; 3] = [
+            &|| std::fs::create_dir(&folder),
+            &|| std::fs::create_dir(folder.join("Praia")),
+            &|| std::fs::write(&photo, b"a"),
+        ];
+        for step in steps {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            step().unwrap();
+            written.push(info_of(&folder).unwrap().last_write as u64);
+        }
+
+        let mut previews = ExplorerPreviews::default();
+        previews.note_folders(&folder);
+        let index = info_of(&folder).unwrap().index;
+        for written in written {
+            let numbers = previews.numbers_of("Férias", index, written);
+            assert!(!numbers.is_empty());
+            assert!(numbers.iter().all(|n| previews.folders.contains(n)));
+        }
+        // By path too: the folder, the one in it, and the one that holds it.
+        assert_eq!(previews.numbers.len(), 3);
+        let stamp = super::super::disk::stamp_of_info(&info_of(&photo).unwrap());
+        previews.note_file("a.png", &stamp);
+        let of_file = previews.drive.as_ref().unwrap().starts().count();
+        assert_eq!(previews.numbers.len(), 3 + of_file);
+
+        let text = |units: &[u16]| String::from_utf16(units).unwrap();
+        let path = path_on_drive(&windows_open_attributes(&folder).unwrap()).unwrap();
+        assert!(text(&path).ends_with("\\Férias") && !text(&path).starts_with('\\'));
+        assert!(text(&upper_case(&path)).ends_with("\\FÉRIAS"));
+        assert_eq!(text(&upper_case(&[0x00DF, 0x0131])), "ßı");
     }
 
     #[test]

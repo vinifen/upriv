@@ -880,7 +880,7 @@ fn wipe_folder_inner(
     if let Ok((_, bytes)) = disk::tally(folder, &[MARKER_NAME]) {
         job.set_total(bytes);
     }
-    let mut previews = ExplorerPreviews::of(folder);
+    let mut previews = ExplorerPreviews::default();
     previews.note_folders(folder);
     let swept = sweep::sweep_folder(folder, &[MARKER_NAME], &mut |rel, stamp| {
         if job.is_stopped() {

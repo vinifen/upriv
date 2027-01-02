@@ -1607,6 +1607,8 @@ pub(crate) struct WindowsFileInfo {
     pub links: u32,
     pub len: u64,
     pub index: u64,
+    /// When it was made (FILETIME ticks).
+    pub created: i64,
     /// Last content write (FILETIME ticks).
     pub last_write: i64,
     /// Last change to the content or the attributes (FILETIME ticks). No app
@@ -1642,7 +1644,7 @@ pub(crate) fn windows_file_info(
     #[repr(C)]
     #[derive(Default)]
     struct FileBasicInfo {
-        _creation_time: i64,
+        creation_time: i64,
         _last_access_time: i64,
         last_write_time: i64,
         change_time: i64,
@@ -1685,6 +1687,7 @@ pub(crate) fn windows_file_info(
         links: info.number_of_links,
         len: (u64::from(info.size_high) << 32) | u64::from(info.size_low),
         index: (u64::from(info.index_high) << 32) | u64::from(info.index_low),
+        created: basic.creation_time,
         last_write: basic.last_write_time,
         change: basic.change_time,
     })
