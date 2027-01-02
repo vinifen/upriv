@@ -247,13 +247,7 @@ mod tests {
         std::fs::create_dir(&target).unwrap();
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(target.join("keep"), b"keep").unwrap();
-        let made = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(folder.join("junction"))
-            .arg(&target)
-            .output()
-            .unwrap();
-        assert!(made.status.success());
+        crate::test_support::make_junction(&folder.join("junction"), &target);
         let report = erase_all("junction", vec![folder.clone()]);
         assert_eq!((report.names, report.failures.len()), (1, 0));
         assert!(!folder.exists());

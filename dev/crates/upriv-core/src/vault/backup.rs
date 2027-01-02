@@ -5228,7 +5228,7 @@ mode = "encrypted"
         let drive = exact_tempdir();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
         let written = close_backup(&root);
-        let dir = drive.path().join("upriv-backups/notes");
+        let dir = drive.path().join("upriv-backups").join("notes");
         assert_eq!(backups_of(&written.path).unwrap(), dir);
         assert!(written.switched.is_none());
         assert!(rotating_zips(&data_folder(&root)).is_empty());
@@ -5257,7 +5257,7 @@ mode = "encrypted"
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
         close_backup(&root);
-        let dir = drive.path().join("upriv-backups/notes");
+        let dir = drive.path().join("upriv-backups").join("notes");
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join("rotating")), 0o700);
 
@@ -5389,7 +5389,7 @@ mode = "encrypted"
         };
         let folder = |key: &str, name: &str, row: &Path| BackupFolder {
             folder: key.into(),
-            path: row.join("upriv-backups/notes"),
+            path: row.join("upriv-backups").join("notes"),
             name: name.into(),
             device: Some(this.clone()),
             recorded: false,
@@ -5437,7 +5437,7 @@ mode = "encrypted"
         let listed = order(&root);
 
         let written = close_backup(&root);
-        let in_second = second.join("upriv-backups/notes");
+        let in_second = second.join("upriv-backups").join("notes");
         assert_eq!(backups_of(&written.path).unwrap(), in_second);
         let told = written.switched.expect("told");
         assert_eq!(told.to, row_named(2, &second));
@@ -5455,7 +5455,7 @@ mode = "encrypted"
         // Back, with the second still there: the first takes it again.
         crate::host_fs::replace_unflushed(&away, &first).unwrap();
         let written = close_backup(&root);
-        let in_first = first.join("upriv-backups/notes");
+        let in_first = first.join("upriv-backups").join("notes");
         assert_eq!(backups_of(&written.path).unwrap(), in_first);
         let told = written.switched.expect("told");
         assert_eq!((told.to, told.skipped), (row_named(1, &first), None));
@@ -5626,8 +5626,8 @@ mode = "encrypted"
         let (_keep, root) = vault_with_rows(&[&old], 9);
         close_backup(&root);
         let (from, to) = (
-            old.join("upriv-backups/notes"),
-            new.join("upriv-backups/notes"),
+            old.join("upriv-backups").join("notes"),
+            new.join("upriv-backups").join("notes"),
         );
         std::fs::create_dir_all(to.join("rotating")).unwrap();
         for inside in ["upriv-backups", "upriv-backups/notes/rotating"] {
@@ -5717,7 +5717,7 @@ mode = "encrypted"
         lock_with(&root, b"one");
         std::fs::rename(&first, &away).unwrap();
         assert_no_backup(&lock_unchanged(&root));
-        let in_second = second.join("upriv-backups/notes");
+        let in_second = second.join("upriv-backups").join("notes");
         assert!(rotating_zips(&in_second).is_empty());
 
         // Changed files go to the second, and the first has them once back.
@@ -5727,7 +5727,7 @@ mode = "encrypted"
         let closed = lock_unchanged(&root);
         assert_eq!(
             closed.backup_folder.as_deref(),
-            first.join("upriv-backups/notes").to_str()
+            first.join("upriv-backups").join("notes").to_str()
         );
         assert_eq!(closed.backup_switched.unwrap().to, row_named(1, &first));
         assert_no_backup(&lock_unchanged(&root));
@@ -5740,7 +5740,7 @@ mode = "encrypted"
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let stopped = close_backup_zip(&root, "notes", &Job::stopped_by(stop));
         assert!(matches!(stopped, Err(UprivError::JobStopped)));
-        assert!(rotating_zips(&drive.path().join("upriv-backups/notes")).is_empty());
+        assert!(rotating_zips(&drive.path().join("upriv-backups").join("notes")).is_empty());
         assert!(rotating_zips(&data_folder(&root)).is_empty());
     }
 
@@ -6025,8 +6025,8 @@ mode = "encrypted"
         crate::host_fs::create_dir_all(&first).unwrap();
         crate::host_fs::create_dir_all(&second).unwrap();
         let (_keep, root) = vault_with_rows(&[&first, &second], 3);
-        let in_first = first.join("upriv-backups/notes");
-        let in_second = second.join("upriv-backups/notes");
+        let in_first = first.join("upriv-backups").join("notes");
+        let in_second = second.join("upriv-backups").join("notes");
         let closed = lock_unchanged(&root);
         assert_eq!(rotating_zips(&in_first).len(), 1);
         assert_eq!(
@@ -6108,7 +6108,7 @@ mode = "encrypted"
         assert_eq!(rotating_zips(&data_folder(&root)).len(), 1);
 
         crate::host_fs::replace_unflushed(&away, &drive).unwrap();
-        let dir = drive.join("upriv-backups/notes");
+        let dir = drive.join("upriv-backups").join("notes");
         assert_no_backup(&lock_unchanged(&root));
         assert!(rotating_zips(&dir).is_empty());
         let closed = lock_with(&root, b"two");
@@ -6193,7 +6193,7 @@ mode = "encrypted"
     /// written, wherever a move put its record.
     #[test]
     fn files_back_to_what_an_older_zip_holds_back_up_again() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = exact_tempdir();
         let first = tmp.path().join("first");
         let second = tmp.path().join("second");
         crate::host_fs::create_dir_all(&first).unwrap();
@@ -6203,12 +6203,15 @@ mode = "encrypted"
         let older = list_backups(&root, "notes").unwrap().remove(0).key;
         use_always(&root, Choice::Row(2));
         lock_with(&root, b"two");
-        let in_use = second.join("upriv-backups/notes");
+        let in_use = second.join("upriv-backups").join("notes");
         move_into(&root, "notes", &[older], &in_use, &test_job_id()).unwrap();
         assert_eq!(rotating_zips(&in_use).len(), 2);
 
         let closed = lock_with(&root, b"one");
-        assert_eq!(closed.backup_folder.as_deref(), in_use.to_str());
+        assert_eq!(
+            closed.backup_folder,
+            Some(crate::host_fs::path_text(&in_use))
+        );
         assert_eq!(closed.backup_reason, None, "changed files need no reason");
         assert_eq!(rotating_zips(&in_use).len(), 3);
     }
@@ -7219,7 +7222,7 @@ mode = "encrypted"
         let drive = tempfile::tempdir().unwrap();
         let (_keep, root) = vault_with_rows(&[drive.path()], 1);
         let vault_dir = root.vault_dir("notes").unwrap();
-        let backups = drive.path().join("upriv-backups/notes");
+        let backups = drive.path().join("upriv-backups").join("notes");
         let hold = crate::vault::partial::held::hold_removals_under(&backups);
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
@@ -7656,7 +7659,7 @@ mode = "encrypted"
     #[test]
     fn a_move_lands_beside_an_unfinished_zip_that_stays() {
         for copied in [false, true] {
-            let drive = tempfile::tempdir().unwrap();
+            let drive = exact_tempdir();
             let (_tmp, root) = vault_with_rows(&[], 5);
             let source = close_backup(&root).path;
             app_backup_row(&root, drive.path());
@@ -7963,13 +7966,16 @@ mode = "encrypted"
         close_backup(&root);
         use_always(&root, Choice::Row(2));
         close_backup(&root);
-        let theirs = second.join("upriv-backups/notes").join("my-file.txt");
+        let theirs = second
+            .join("upriv-backups")
+            .join("notes")
+            .join("my-file.txt");
         crate::host_fs::write(&theirs, b"kept").unwrap();
 
         let outcome = delete_notes(&root, true).unwrap();
-        assert!(!first.join("upriv-backups/notes").host_exists());
+        assert!(!first.join("upriv-backups").join("notes").host_exists());
         assert_eq!(
-            rotating_zips(&second.join("upriv-backups/notes")),
+            rotating_zips(&second.join("upriv-backups").join("notes")),
             Vec::<String>::new()
         );
         assert!(
@@ -8003,7 +8009,8 @@ mode = "encrypted"
         assert!(tmp
             .path()
             .join("away")
-            .join("upriv-backups/notes")
+            .join("upriv-backups")
+            .join("notes")
             .host_is_dir());
     }
 
@@ -8028,7 +8035,11 @@ mode = "encrypted"
             let outcome = delete_notes_in(&root, outside, DeleteMode::All).unwrap();
             assert_eq!(outcome.outside, crate::vault::OutsideBackups::Removed);
             assert!(outcome.folders.is_empty());
-            assert!(!drive.path().join("upriv-backups/notes").host_exists());
+            assert!(!drive
+                .path()
+                .join("upriv-backups")
+                .join("notes")
+                .host_exists());
             for link in links {
                 let left = link.read();
                 assert!(left.iter().all(|byte| *byte == 0), "the delete's own mode");
@@ -8048,7 +8059,10 @@ mode = "encrypted"
 
         let outcome = delete_notes_in(&root, false, DeleteMode::Keys).unwrap();
         assert_eq!(outcome.outside, crate::vault::OutsideBackups::Failed);
-        assert_eq!(outcome.folders, vec![drive.join("upriv-backups/notes")]);
+        assert_eq!(
+            outcome.folders,
+            vec![drive.join("upriv-backups").join("notes")]
+        );
         let away = tmp.path().join("away/upriv-backups/notes/rotating");
         assert!(away
             .join(format!("{}-notes.zip{SET_ASIDE_SUFFIX}", written.stamp))
@@ -8070,9 +8084,12 @@ mode = "encrypted"
 
         let outcome = delete_notes_in(&root, false, DeleteMode::Keys).unwrap();
         assert_eq!(outcome.outside, crate::vault::OutsideBackups::Kept);
-        assert_eq!(outcome.folders, vec![first.join("upriv-backups/notes")]);
+        assert_eq!(
+            outcome.folders,
+            vec![first.join("upriv-backups").join("notes")]
+        );
         assert!(kept.path.host_is_file());
-        assert!(!second.join("upriv-backups/notes").host_exists());
+        assert!(!second.join("upriv-backups").join("notes").host_exists());
     }
 
     #[test]
@@ -8090,7 +8107,7 @@ mode = "encrypted"
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
         let written = close_backup(&root);
-        let dir = drive.path().join("upriv-backups/notes");
+        let dir = drive.path().join("upriv-backups").join("notes");
         let name = format!("{}-notes.zip", written.stamp);
         let listed = dir.join("rotating").join(format!("{name}.partial"));
         let listed_in_saves = dir.join("saves").join(format!("{name}.partial"));

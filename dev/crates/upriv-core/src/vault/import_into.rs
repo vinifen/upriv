@@ -837,9 +837,10 @@ mod tests {
     fn a_name_the_vault_cannot_hold_lands_made_portable_and_counted() {
         use crate::store::META_DIR;
         let (tmp, root) = closed_vault(quiet_settings("notes", "Notes"));
-        let album = album(&tmp);
+        // By its exact path Windows takes these names too.
+        let album = crate::host_fs::exact_path(&album(&tmp));
         fs::write(album.join("aux.txt"), b"device").unwrap();
-        fs::write(album.join("sub/nota."), b"dot").unwrap();
+        fs::write(album.join("sub").join("nota."), b"dot").unwrap();
         let photo = tmp.path().join("photo.jpg");
         fs::write(&photo, b"jpeg").unwrap();
 

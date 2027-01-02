@@ -512,6 +512,7 @@ mod tests {
     /// A phone can show the partial under another file identity once it is
     /// opened only to read. The export still installs the file it wrote, and
     /// removes it after a stop.
+    #[cfg(unix)]
     #[test]
     fn an_export_into_a_picked_tree_knows_its_own_partial() {
         use crate::host_fs::test_bridge::TreeMounted;

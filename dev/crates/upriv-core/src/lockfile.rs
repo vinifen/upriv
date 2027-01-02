@@ -591,6 +591,7 @@ mod tests {
 
     /// A phone can show the lock file under another identity once it is opened
     /// only to read. The holder still knows its own file, and removes it.
+    #[cfg(unix)]
     #[test]
     fn a_lock_in_a_storage_access_folder_knows_its_own_file() {
         let tree = crate::host_fs::test_bridge::TreeMounted::new(
@@ -605,8 +606,14 @@ mod tests {
         assert!(tree.names().is_empty());
     }
 
+    /// What the lock at `path`, held here, says. On Windows nobody reads the
+    /// first byte of a held one, its `{`.
     fn written_body(path: &Path) -> LockBody {
-        serde_json::from_slice(&crate::host_fs::read(path).unwrap()).unwrap()
+        let mut file = File::open(path).unwrap();
+        file.seek(SeekFrom::Start(1)).unwrap();
+        let mut body = b"{".to_vec();
+        std::io::Read::read_to_end(&mut file, &mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
     }
 
     #[test]

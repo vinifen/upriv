@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn unknown_env_distribution_falls_through_to_infer() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         std::env::set_var(ENV_DISTRIBUTION, "weird");
         std::env::remove_var("UPRIV_DEV");
         std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn suggested_data_folder_under_documents_when_present() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let home = tempfile::tempdir().unwrap();
         let _vars = crate::paths::EnvGuard::capture(&["HOME", "USERPROFILE", "XDG_DOCUMENTS_DIR"]);
         std::env::set_var("USERPROFILE", home.path());
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn installed_default_data_folder_anchor_is_app_home() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let home = tempfile::tempdir().unwrap();
         let appdata = home.path().join("appdata");
         crate::host_fs::create_dir_all(&appdata).unwrap();
@@ -246,7 +246,7 @@ mod tests {
         assert!(is_inside_macos_app_bundle(Path::new(
             "/Applications/Upriv.app/Contents/MacOS"
         )));
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         std::env::remove_var(ENV_DISTRIBUTION);
         std::env::remove_var("UPRIV_DEV");
         std::env::remove_var("APPIMAGE");
@@ -285,7 +285,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_localappdata_user_data_home_shape() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let base = tempfile::tempdir().unwrap();
         let local = base.path().join("Local");
         crate::host_fs::create_dir_all(&local).unwrap();
@@ -300,7 +300,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linux_xdg_data_home_user_data_shape() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let base = tempfile::tempdir().unwrap();
         let xdg = base.path().join("xdg-data");
         crate::host_fs::create_dir_all(&xdg).unwrap();

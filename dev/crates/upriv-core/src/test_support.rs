@@ -262,13 +262,36 @@ pub fn copy_dir(src: &Path, dst: &Path) {
         {
             copy_dir(&entry.path(), &to);
         } else {
-            crate::host_fs::write(&to, crate::host_fs::read(entry.path()).unwrap()).unwrap();
+            crate::host_fs::write(&to, bytes_of(&entry.path())).unwrap();
         }
     }
 }
 
-/// Every file under `dir`, by its path inside it, with its bytes. Empty when
-/// `dir` is not there.
+/// What the file at `path` holds. Empty for the lock of an open vault on
+/// Windows, where nobody reads the byte it holds.
+fn bytes_of(path: &Path) -> Vec<u8> {
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    match crate::host_fs::read(path) {
+        Err(error) if cfg!(windows) && error.raw_os_error() == Some(ERROR_LOCK_VIOLATION) => {
+            Vec::new()
+        }
+        read => read.unwrap(),
+    }
+}
+
+/// Make the junction `link`, which leads to the folder `target`.
+#[cfg(windows)]
+pub fn make_junction(link: &Path, target: &Path) {
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+/// Every file under `dir`, by its path inside it, with its bytes. A link to a
+/// folder is passed over. Empty when `dir` is not there.
 pub fn dir_bytes(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     let mut out = std::collections::BTreeMap::new();
     let mut pending = vec![dir.to_path_buf()];
@@ -278,11 +301,12 @@ pub fn dir_bytes(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
         };
         for entry in entries {
             let path = entry.unwrap().path();
-            if crate::host_fs::symlink_metadata(&path).unwrap().is_dir() {
+            let kind = crate::host_fs::symlink_metadata(&path).unwrap();
+            if kind.is_dir() {
                 pending.push(path);
-            } else {
+            } else if !(kind.is_symlink() && path.is_dir()) {
                 let inside = path.strip_prefix(dir).unwrap().to_path_buf();
-                out.insert(inside, crate::host_fs::read(&path).unwrap());
+                out.insert(inside, bytes_of(&path));
             }
         }
     }

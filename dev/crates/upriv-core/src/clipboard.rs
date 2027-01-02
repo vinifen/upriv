@@ -862,11 +862,7 @@ mod tests {
     /// A data folder with the open vaults `ids`, and a fake clipboard set as
     /// the bridge until the returned [`BridgeSet`] drops.
     fn open_vaults(ids: &[&str]) -> (BridgeSet, Arc<FakeClipboard>, tempfile::TempDir, DataFolder) {
-        let set = BridgeSet(
-            CLIPBOARD_TEST_LOCK
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        let set = BridgeSet(crate::session::lock_table(&CLIPBOARD_TEST_LOCK));
         reset_clipboard_for_test();
         let clipboard = Arc::new(FakeClipboard::default());
         set_bridge(clipboard.clone());
@@ -879,11 +875,7 @@ mod tests {
     }
 
     fn setup_bridge_only() -> (BridgeSet, Arc<FakeClipboard>) {
-        let set = BridgeSet(
-            CLIPBOARD_TEST_LOCK
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        let set = BridgeSet(crate::session::lock_table(&CLIPBOARD_TEST_LOCK));
         reset_clipboard_for_test();
         let clipboard = Arc::new(FakeClipboard::default());
         set_bridge(clipboard.clone());

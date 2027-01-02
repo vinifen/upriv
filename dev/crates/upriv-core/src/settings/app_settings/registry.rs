@@ -453,7 +453,11 @@ mod tests {
         let other = DeviceId::from_machine_id(b"laptop");
         let mut settings = super::super::load_save::read_app_settings_at(root.root()).unwrap();
         let mut laptop = DeviceGroup::for_device(here);
-        laptop.system = DeviceSystem::Windows;
+        // Each system counts its own devices.
+        laptop.system = match here.system {
+            DeviceSystem::Windows => DeviceSystem::Linux,
+            _ => DeviceSystem::Windows,
+        };
         settings
             .backup_folders
             .devices
@@ -462,9 +466,7 @@ mod tests {
         write_app_settings_toml(root.root(), &settings).unwrap();
         assert!(reconcile_devices(&root));
         std::fs::create_dir_all(root.vaults_dir().join("incomplete")).unwrap();
-        let _turn = crate::paths::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _turn = crate::session::lock_table(&crate::paths::ENV_LOCK);
         crate::vault::forget_data_folder_in_use();
         assert!(crate::vault::data_folder_entered(root.root()));
         let activation = crate::vault::activation(root.root()).unwrap();

@@ -1698,7 +1698,12 @@ mode = "encrypted"
             let path = dir.join("vault_settings.toml");
             let text = std::fs::read_to_string(&path).unwrap();
             std::fs::write(&path, text.replace("id = \"notes\"", "")).unwrap();
-            std::fs::rename(&dir, root.vaults_dir().join(renamed)).unwrap();
+            let renamed_dir = root.vaults_dir().join(renamed);
+            if renamed_dir.exists() {
+                // This system holds no `Diary` beside a `diary`.
+                continue;
+            }
+            std::fs::rename(&dir, renamed_dir).unwrap();
             let listed = list_vaults(&root).unwrap();
             let mut ids: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
             ids.sort();

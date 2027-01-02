@@ -1524,7 +1524,7 @@ mod tests {
 
     impl Home {
         fn new() -> Self {
-            let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let lock = crate::session::lock_table(&ENV_LOCK);
             let env = EnvGuard::capture(&[
                 "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
                 "APPIMAGE",
@@ -1702,7 +1702,7 @@ mod tests {
         let inner = initialize_data_folder(home.path().join("Upriv")).unwrap();
         assert_eq!(
             data_folder_view().unwrap().default_folder,
-            Some(inner.root().to_path_buf())
+            Some(crate::host_fs::path_text(inner.root()).into())
         );
         let beside = initialize_data_folder(home.path()).unwrap();
         let status = data_folder_status(None).unwrap();
@@ -2119,7 +2119,7 @@ mod tests {
         let rows = vec![row(1, drive.path()), row(2, &inner)];
         save_list(home.path(), rows.clone(), Choice::Row(2));
         let target = data_folder_target(Some(1), || UprivError::DataFolderDeleteBusy).unwrap();
-        assert_eq!(target.folder, inner);
+        assert_eq!(target.folder, crate::host_fs::exact_path(&inner));
         save_list(home.path(), rows.clone(), Choice::Row(1));
         assert!(matches!(
             apply_data_folder(&request(ListChanges::default())),
@@ -2957,19 +2957,21 @@ mod tests {
 
     /// A phone's picked tree over `dir`, also mounted as the data folder the
     /// way the phone binds it before an apply.
+    #[cfg(unix)]
     struct PhonePick {
         dir: tempfile::TempDir,
         address: String,
         _lock: std::sync::MutexGuard<'static, ()>,
     }
 
+    #[cfg(unix)]
     impl PhonePick {
         const ADDRESS: &'static str =
             "content://com.android.externalstorage.documents/tree/primary%3ADownload";
 
         fn new() -> Self {
             use crate::host_fs::test_bridge::{TempBridge, MOUNT_LOCK};
-            let lock = MOUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let lock = crate::session::lock_table(&MOUNT_LOCK);
             let dir = tempfile::tempdir().unwrap();
             crate::host_fs::mount_tree(
                 Self::ADDRESS,
@@ -3004,6 +3006,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for PhonePick {
         fn drop(&mut self) {
             crate::host_fs::unmount_tree(&self.address);
@@ -3011,6 +3014,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_phone_pick_with_no_upriv_folder_keeps_its_address_until_it_opens() {
         let pick = PhonePick::new();
@@ -3035,6 +3039,7 @@ mod tests {
         assert!(pick.dir.path().join("Upriv/README.md").is_file());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_phone_pick_whose_upriv_folder_is_there_saves_its_address() {
         let pick = PhonePick::new();
@@ -3047,6 +3052,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_phone_pick_is_away_while_the_data_folder_is_bound_to_another_folder() {
         use crate::host_fs::test_bridge::TempBridge;

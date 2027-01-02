@@ -1363,7 +1363,8 @@ mod tests {
             crate::vault::back_up_now(&root, "notes", &test_job_id()).unwrap();
             let listed = crate::vault::backup::listed_folders(&root, "notes");
             let on_drive = listed.iter();
-            let on_drive = on_drive.filter(|folder| folder.path.starts_with(&drive));
+            let drive_exact = crate::host_fs::exact_path(&drive);
+            let on_drive = on_drive.filter(|folder| folder.path.starts_with(&drive_exact));
             assert_eq!(on_drive.count(), 1, "one folder, whichever list names it");
 
             let choice = VaultDeletingSection {

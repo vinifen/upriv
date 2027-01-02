@@ -948,7 +948,7 @@ mod tests {
 
     impl TestHome {
         fn new() -> Self {
-            let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let lock = crate::session::lock_table(&ENV_LOCK);
             let env = EnvGuard::capture(&[
                 "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
                 "APPIMAGE",

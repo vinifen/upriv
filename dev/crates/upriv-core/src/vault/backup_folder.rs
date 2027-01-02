@@ -615,6 +615,7 @@ mod tests {
 
     /// A phone's picked folder that was deleted, or whose drive is away: every
     /// operation in it fails.
+    #[cfg(unix)]
     #[test]
     fn a_picked_folder_that_does_not_answer_is_missing() {
         use std::sync::{atomic::Ordering, Arc};
@@ -705,7 +706,7 @@ mod tests {
     #[test]
     fn the_cleanup_removes_only_an_empty_folder_and_never_one_a_row_names() {
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
-        let drive = tempfile::tempdir().unwrap();
+        let drive = crate::test_support::exact_tempdir();
         let upriv_folder = drive.path().join("upriv-backups");
         let dir = upriv_folder.join("notes");
         for saved in [false, true] {

@@ -1465,6 +1465,7 @@ mode = "encrypted"
         assert!(entry_names(out.path()).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn exports_with_no_encryption_use_a_folder_picked_on_a_phone() {
         let (_tmp, root) = notes_root();
@@ -1486,6 +1487,7 @@ mode = "encrypted"
         assert!(tree.names().iter().any(|name| name.ends_with(".7z")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn picked_plain_export_cleans_on_stop_and_reports_lost_ownership() {
         let (_tmp, root) = notes_root();
@@ -1782,6 +1784,7 @@ mode = "encrypted"
 
     /// A drive with no room for the file is found before its first byte, and
     /// a compressed `.7z`, which may come out smaller, is still tried.
+    #[cfg(unix)]
     #[test]
     fn an_export_the_drive_has_no_room_for_is_refused_before_its_first_byte() {
         use std::sync::atomic::Ordering;

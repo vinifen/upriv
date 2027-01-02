@@ -652,7 +652,7 @@ mode = "encrypted"
         std::fs::rename(&old, &new).unwrap();
         pretend_drive(&new);
         let path = open().expect("another path asks");
-        let folder = new.join("Open/upriv-unlocked/notes");
+        let folder = new.join("Open").join("upriv-unlocked").join("notes");
         assert_eq!(path, folder.display().to_string());
         let decision = Some(AttachDecision::Approve { path });
         attach_unlocked_folder_with_decision(&root, "notes", &test_job_id(), decision).unwrap();

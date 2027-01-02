@@ -1758,9 +1758,7 @@ mod tests {
     fn a_phone_folder_saves_an_edit_that_keeps_the_size() {
         use std::sync::atomic::Ordering;
         use std::sync::Arc;
-        let _mounted = crate::host_fs::test_bridge::MOUNT_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _mounted = crate::session::lock_table(&crate::host_fs::test_bridge::MOUNT_LOCK);
         for undated in [false, true] {
             let tmp = tempfile::tempdir().unwrap();
             let bridge = crate::host_fs::test_bridge::TempBridge::new(tmp.path());

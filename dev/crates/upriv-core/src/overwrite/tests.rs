@@ -454,13 +454,13 @@ fn while_a_data_folder_is_copied_only_the_upriv_folder_stays() {
 #[test]
 fn a_folder_with_an_upriv_backups_in_it_says_so() {
     let dir = tempdir().unwrap();
-    for (name, holds) in [
-        ("Upriv-Backups", true),
-        ("upriv-backups", true),
-        ("my-upriv-backups", false),
-        ("upriv-photos-backups", false),
+    for (drive, name, holds) in [
+        ("a", "Upriv-Backups", true),
+        ("b", "upriv-backups", true),
+        ("c", "my-upriv-backups", false),
+        ("d", "upriv-photos-backups", false),
     ] {
-        let drive = dir.path().join(format!("drive-{name}"));
+        let drive = dir.path().join(drive);
         fs::create_dir_all(drive.join(name).join("photos")).unwrap();
         fs::write(drive.join(name).join("photos/backup.zip"), b"zip").unwrap();
         let preview = run(&format!("holds-{name}"), vec![drive], None).unwrap();

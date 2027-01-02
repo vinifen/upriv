@@ -341,6 +341,8 @@ mod tests {
 
     /// The data folder `root` with the vault `notes` open, on a drive that can
     /// go away: its `.upriv` moves aside, and something else takes its path.
+    /// Windows renames no folder that has a file open inside, so there the
+    /// `.upriv` is a junction, which does move.
     struct Drive {
         _tmp: tempfile::TempDir,
         root: DataFolder,
@@ -370,6 +372,12 @@ mod tests {
     impl Drive {
         fn new() -> Self {
             let (tmp, root) = data_folder_with(&[]);
+            #[cfg(windows)]
+            {
+                let (upriv, drive) = (root.root().join(".upriv"), root.root().join("drive"));
+                std::fs::rename(&upriv, &drive).unwrap();
+                crate::test_support::make_junction(&upriv, &drive);
+            }
             let vault_dir = root.vault_dir("notes").unwrap();
             create_vault(&root, quiet_settings("notes", "Notes"), PW, FAST_KDF).unwrap();
             open_vault(&root, "notes", PW).unwrap();
@@ -438,18 +446,13 @@ mod tests {
             assert!(take_ended_under(self.root.root()).is_empty(), "told once");
             // The lock of the session that ended goes with it.
             let without_lock = |files: &std::collections::BTreeMap<PathBuf, Vec<u8>>| {
+                let mut files = files.clone();
+                files.retain(|path, _| !path.ends_with("runtime/notes.lock"));
                 files
-                    .keys()
-                    .filter(|path| !path.ends_with("runtime/notes.lock"))
-                    .cloned()
-                    .collect::<Vec<_>>()
             };
-            let after = dir_bytes(self.root.root());
-            assert_eq!(
-                without_lock(&after),
-                without_lock(before),
-                "{took:?}, {what}"
-            );
+            let after = without_lock(&dir_bytes(self.root.root()));
+            let before = without_lock(before);
+            assert!(after.keys().eq(before.keys()), "{took:?}, {what}");
             for (path, bytes) in &after {
                 assert_eq!(Some(bytes), before.get(path), "{took:?}, {what}: {path:?}");
             }
