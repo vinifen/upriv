@@ -232,8 +232,11 @@ pub(crate) mod tests {
     static LOSES_LETTERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
     pub(super) fn loses_letters_here(path: &Path) -> bool {
+        let path = crate::host_fs::exact_path(path);
         let drives = crate::session::lock_table(&LOSES_LETTERS);
-        drives.iter().any(|drive| path.starts_with(drive))
+        drives
+            .iter()
+            .any(|drive| path.starts_with(crate::host_fs::exact_path(drive)))
     }
 
     /// Treat `drive`, a temporary folder of one test, as mounted without the

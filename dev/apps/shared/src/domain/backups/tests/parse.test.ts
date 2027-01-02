@@ -27,7 +27,7 @@ const WIRE_ENTRY = {
   strongerUnlock: false,
   differentPassword: true,
   onRecord: true,
-  nameRoom: { units: 202, bytes: 230 },
+  nameRoom: { units: 202, bytes: 221 },
 };
 
 describe("parseBackupsFollowed", () => {

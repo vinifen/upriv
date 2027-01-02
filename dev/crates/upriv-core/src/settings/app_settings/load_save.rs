@@ -245,10 +245,8 @@ mod tests {
 
     #[test]
     fn a_session_save_writes_the_data_folder_in_use_and_never_makes_one() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
+        let _clip = crate::session::lock_table(&crate::clipboard::CLIPBOARD_TEST_LOCK);
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
@@ -283,10 +281,8 @@ mod tests {
 
     #[test]
     fn a_session_save_after_the_data_folder_is_gone_fails_loud() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
+        let _clip = crate::session::lock_table(&crate::clipboard::CLIPBOARD_TEST_LOCK);
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
@@ -308,10 +304,8 @@ mod tests {
 
     #[test]
     fn a_save_writes_the_settings_of_an_upriv_folder_that_had_none() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
+        let _clip = crate::session::lock_table(&crate::clipboard::CLIPBOARD_TEST_LOCK);
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",

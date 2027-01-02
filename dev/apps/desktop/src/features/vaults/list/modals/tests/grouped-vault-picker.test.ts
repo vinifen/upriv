@@ -13,7 +13,6 @@ function vaults(count: number): VaultListItem[] {
     displayName: `Vault ${i}`,
     session: null,
     storageMode: "encrypted",
-    lastAccessedWhen: "",
     lastAccessedAt: "",
   }));
 }

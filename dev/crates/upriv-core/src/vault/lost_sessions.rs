@@ -236,9 +236,7 @@ mod tests {
     /// The data folder in use is process-wide, as the data folder tests'
     /// environment is: they take turns.
     fn one_data_folder_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-        let turn = crate::paths::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let turn = crate::session::lock_table(&crate::paths::ENV_LOCK);
         forget_data_folder_in_use();
         turn
     }

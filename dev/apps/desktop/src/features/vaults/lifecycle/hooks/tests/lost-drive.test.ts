@@ -74,7 +74,6 @@ function open(id: string, displayName: string): VaultListItem {
     displayName,
     session: "open",
     storageMode: "encrypted",
-    lastAccessedWhen: "just now",
     lastAccessedAt: "2026-06-01T12:00:00.000Z",
   };
 }

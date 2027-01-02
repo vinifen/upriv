@@ -591,19 +591,17 @@ function LogFileRow({
               </span>
             ) : null}
           </span>
-          <span className="mt-0.5 block text-xs text-on-surface-variant">
+          <span className="mt-0.5 block text-xs tabular-nums text-on-surface-variant">
             {formatIsoDate(entry.createdAt, dateFormat)}
             <span aria-hidden className="mx-1.5">
               ·
             </span>
-            <span className="font-mono tabular-nums">
-              {t("modal.logs.meta", {
-                lines: entry.lineCountExact
-                  ? String(entry.lineCount)
-                  : t("modal.logs.meta_lines_unknown"),
-                size: formatBytes(entry.sizeBytes),
-              })}
-            </span>
+            {t("modal.logs.meta", {
+              lines: entry.lineCountExact
+                ? String(entry.lineCount)
+                : t("modal.logs.meta_lines_unknown"),
+              size: formatBytes(entry.sizeBytes),
+            })}
           </span>
           {timedOut ? (
             <span className="mt-1 block text-xs" role="alert">

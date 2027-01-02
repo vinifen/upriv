@@ -43,7 +43,6 @@ describe("buildCreatingVaultListItem", () => {
       session: null,
       storageMode: "encrypted",
       order: result.order,
-      lastAccessedWhen: "",
       lastAccessedAt: "",
       kdf: { memoryMib: 128, passes: 12 },
     });

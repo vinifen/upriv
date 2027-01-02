@@ -570,7 +570,7 @@ mod starts_order_tests {
     /// Regression: `starts` tries default_data_folder_anchor before cwd (do not invert the vec).
     #[test]
     fn default_data_folder_anchor_preferred_over_cwd_root() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let _env =
             crate::paths::EnvGuard::capture(&["UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", "APPIMAGE"]);
         std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
@@ -713,6 +713,7 @@ mod tests {
 
     /// A phone binds the tree at a launch without asking its drive, so what
     /// does not answer there is a folder that is away, never the first run.
+    #[cfg(unix)]
     #[test]
     fn a_phone_tree_that_does_not_answer_is_away() {
         use crate::host_fs::test_bridge::{TempBridge, MOUNT_LOCK};
@@ -852,7 +853,7 @@ mod tests {
 
     #[test]
     fn app_home_prefers_env_for_the_list_and_default() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = crate::session::lock_table(&ENV_LOCK);
         let _env =
             crate::paths::EnvGuard::capture(&["UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", "APPIMAGE"]);
         let anchor = tempfile::tempdir().unwrap();
@@ -868,7 +869,7 @@ mod tests {
 
     #[test]
     fn app_home_prefers_appimage_dir_over_binary() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let _env =
             crate::paths::EnvGuard::capture(&["UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", "APPIMAGE"]);
         let appimage_dir = tempfile::tempdir().unwrap();
@@ -885,7 +886,7 @@ mod tests {
     fn app_home_falls_back_when_appimage_dir_not_writable() {
         use std::os::unix::fs::PermissionsExt;
 
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let _env = crate::paths::EnvGuard::capture(&[
             "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
             "APPIMAGE",
@@ -926,7 +927,7 @@ mod tests {
 
         // Electron may set UPRIV_DEFAULT_DATA_FOLDER_ANCHOR to an already-resolved home; trust it
         // even if a later probe would fail (no double fallback fight).
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let _env =
             crate::paths::EnvGuard::capture(&["UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", "APPIMAGE"]);
         let anchor = tempfile::tempdir().unwrap();
@@ -950,7 +951,7 @@ mod tests {
     fn an_installed_first_run_needs_setup_and_default_is_the_app_home_named_upriv() {
         use crate::paths::{AppDistribution, ENV_DISTRIBUTION};
 
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let _env = crate::paths::EnvGuard::capture(&[
             "HOME",
             "APPIMAGE",
@@ -977,7 +978,7 @@ mod tests {
 
     #[test]
     fn a_portable_default_is_the_upriv_beside_the_app_then_its_upriv_folder() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let _env =
             crate::paths::EnvGuard::capture(&["UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", "APPIMAGE"]);
         let app = tempfile::tempdir().unwrap();
@@ -1014,7 +1015,7 @@ mod tests {
     fn installed_first_run_creates_absent_app_home_on_setup() {
         use crate::paths::{initialize_data_folder, ENV_DISTRIBUTION};
 
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",

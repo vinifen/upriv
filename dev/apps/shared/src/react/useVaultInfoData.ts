@@ -211,7 +211,6 @@ export function useVaultInfoData({
     vault?.storageMode,
     vault?.displayName,
     vault?.order,
-    vault?.lastAccessedWhen,
     vault?.lastAccessedAt,
     vault?.hidden,
     vault?.kdf?.memoryMib,

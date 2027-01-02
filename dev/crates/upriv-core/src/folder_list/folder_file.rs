@@ -425,6 +425,7 @@ mod tests {
         assert!(set_name(&tmp.path().join("gone"), KIND, "HD").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_phones_picked_folder_holds_the_file_too() {
         let tree = crate::host_fs::test_bridge::TreeMounted::new(

@@ -16,7 +16,6 @@ export function buildCreatingVaultListItem(result: CreateVaultResult): VaultList
     session: null,
     storageMode: result.storageMode,
     order: result.order,
-    lastAccessedWhen: "",
     lastAccessedAt: "",
     kdf: result.kdf,
   };

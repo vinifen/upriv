@@ -227,6 +227,8 @@ pub struct VaultListItem {
     pub storage_mode: VaultStorageMode,
     pub order: i64,
     pub hidden: bool,
+    /// When the vault was last open: its unlock while it is open, its last
+    /// lock otherwise.
     pub last_accessed_at: Option<String>,
     /// The unlock effort the header states in the clear; `None` when no
     /// header file reads, or its cost is not one Upriv opens with.
@@ -481,9 +483,6 @@ fn list_item_from_entry(
 ) -> VaultListItem {
     let records = &listed.records;
     let (saved, persistence_too_new) = listed_persistence(&entry.vault_dir);
-    let last_accessed_at = saved
-        .as_ref()
-        .and_then(|item| item.last_close_ok_at.clone());
     let (header, header_too_new) =
         match probe_header(entry.vault_dir.join(crate::paths::STORE_DIR_NAME)) {
             Ok(header) => (header, false),
@@ -555,6 +554,10 @@ fn list_item_from_entry(
     } else {
         None
     };
+    let last_accessed_at = (session == Some("open"))
+        .then(|| crate::session::vault_opened_at(&entry.vault_dir))
+        .flatten()
+        .or_else(|| saved.as_ref()?.last_close_ok_at.clone());
     let unclean_close = session.is_none()
         && too_new.is_none()
         && (listed.recorded_open.contains(&entry.id)
@@ -1174,6 +1177,34 @@ mode = "encrypted"
         close_vault(&root, "notes").expect("close2");
     }
 
+    #[test]
+    fn a_row_says_when_the_vault_was_unlocked_while_open_and_when_it_was_locked_after() {
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(
+            &root,
+            sample_settings("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        let listed = || vault_list_item(&root, "notes").unwrap().last_accessed_at;
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(5));
+        let now = crate::time::utc_timestamp_iso_millis;
+
+        tick();
+        let before = now();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let unlocked = listed().unwrap();
+        assert!(before <= unlocked && unlocked <= now());
+        tick();
+        assert_eq!(listed(), Some(unlocked), "every list says the same");
+
+        let before = now();
+        close_vault(&root, "notes").unwrap();
+        let locked = listed().unwrap();
+        assert!(before <= locked && locked <= now());
+    }
+
     /// Upriv gone in the middle of a session of `notes`: its keys go with the
     /// lock, and nothing is written.
     fn end_without_locking(root: &DataFolder) {
@@ -1667,7 +1698,12 @@ mode = "encrypted"
             let path = dir.join("vault_settings.toml");
             let text = std::fs::read_to_string(&path).unwrap();
             std::fs::write(&path, text.replace("id = \"notes\"", "")).unwrap();
-            std::fs::rename(&dir, root.vaults_dir().join(renamed)).unwrap();
+            let renamed_dir = root.vaults_dir().join(renamed);
+            if renamed_dir.exists() {
+                // This system holds no `Diary` beside a `diary`.
+                continue;
+            }
+            std::fs::rename(&dir, renamed_dir).unwrap();
             let listed = list_vaults(&root).unwrap();
             let mut ids: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
             ids.sort();

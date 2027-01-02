@@ -436,7 +436,6 @@ describe("new vault import rpcs", () => {
     session: null,
     storageMode: "encrypted",
     order: 1,
-    lastAccessedWhen: "—",
     lastAccessedAt: "2026-12-01T10:00:00.000Z",
     hidden: false,
   };

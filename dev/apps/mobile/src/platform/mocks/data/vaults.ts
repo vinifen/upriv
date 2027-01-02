@@ -8,7 +8,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     session: "open",
     storageMode: "encrypted",
     order: 1,
-    lastAccessedWhen: "2m ago",
     lastAccessedAt: "2026-06-02T11:58:00Z",
   },
   {
@@ -17,7 +16,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     session: null,
     storageMode: "encrypted",
     order: 2,
-    lastAccessedWhen: "2 days ago",
     lastAccessedAt: "2026-05-31T10:00:00Z",
   },
   {
@@ -26,7 +24,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     session: null,
     storageMode: "encrypted",
     order: 3,
-    lastAccessedWhen: "14 days ago",
     lastAccessedAt: "2026-05-19T08:00:00Z",
   },
   {
@@ -35,7 +32,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     session: null,
     storageMode: "encrypted",
     order: 4,
-    lastAccessedWhen: "2 days ago",
     lastAccessedAt: "2026-05-31T14:30:00Z",
   },
   {
@@ -44,7 +40,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     session: "open",
     storageMode: "encrypted",
     order: 5,
-    lastAccessedWhen: "1h ago",
     lastAccessedAt: "2026-06-02T11:00:00Z",
   },
 ];

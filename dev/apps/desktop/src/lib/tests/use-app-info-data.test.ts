@@ -18,7 +18,6 @@ function vaultItem(id: string, session: VaultListItem["session"] = null): VaultL
     displayName: id,
     session,
     storageMode: "encrypted",
-    lastAccessedWhen: "—",
     lastAccessedAt: "2026-01-01T00:00:00.000Z",
   };
 }

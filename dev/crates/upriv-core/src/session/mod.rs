@@ -42,6 +42,10 @@ pub struct OpenSession {
     /// The vault's name as `vault_settings.toml` gave it at open. A rename needs the
     /// vault closed, so it holds for the session; the explorer's root shows it.
     pub display_name: String,
+    /// When the unlock landed (ISO-8601 UTC), which the vault list shows
+    /// while the vault is open. Only in RAM.
+    #[zeroize(skip)]
+    pub opened_at: String,
     #[zeroize(skip)]
     pub vault_dir: PathBuf,
     #[zeroize(skip)]
@@ -168,6 +172,7 @@ impl OpenSession {
         Self {
             vault_id,
             display_name,
+            opened_at: crate::time::utc_timestamp_iso_millis(),
             vault_dir,
             anchor,
             header: opened.header,
@@ -238,6 +243,7 @@ struct UnlockThrottle {
 struct SessionEntry {
     vault_id: String,
     display_name: String,
+    opened_at: String,
     anchor: Arc<StoreAnchor>,
     session: Arc<Mutex<OpenSession>>,
 }
@@ -369,6 +375,12 @@ fn lock_throttle() -> MutexGuard<'static, HashMap<PathBuf, UnlockThrottle>> {
 
 pub fn is_vault_open_at(vault_dir: &Path) -> bool {
     lock_sessions().contains_key(vault_dir)
+}
+
+/// When the open vault at `vault_dir` was unlocked; `None` while it is not open.
+pub fn vault_opened_at(vault_dir: &Path) -> Option<String> {
+    let sessions = lock_sessions();
+    sessions.get(vault_dir).map(|entry| entry.opened_at.clone())
 }
 
 /// Whether a session's close writes its backup zip.
@@ -1076,6 +1088,7 @@ pub fn insert_session(session: OpenSession) -> Result<()> {
         SessionEntry {
             vault_id: session.vault_id.clone(),
             display_name: session.display_name.clone(),
+            opened_at: session.opened_at.clone(),
             anchor: Arc::clone(&session.anchor),
             session: Arc::new(Mutex::new(session)),
         },

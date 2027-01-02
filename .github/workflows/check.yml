@@ -40,3 +40,22 @@ jobs:
           command -v fusermount3 || { sudo apt-get update && sudo apt-get install --yes fuse3; }
           cargo build -p upriv-fuse
           cargo test -p upriv-core --lib -- --ignored on_linux_fuse
+
+  # The Rust tests on Windows itself: how it names, locks, and removes files is
+  # no cross build's to tell. They mount nothing, so no WinFsp is installed.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
+        with:
+          toolchain: 1.94.0
+      - run: cargo test --workspace
+        env:
+          # The system's own temporary folder has a short name there
+          # (`RUNNER~1`), which is not the path its files answer with.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

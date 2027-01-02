@@ -5,7 +5,8 @@ import { isWindowsReservedName } from "../format/windowsReserved";
 
 /**
  * Longest zip name, in bytes of UTF-8. Same limit as core
- * `DATA_FOLDER_ZIP_NAME_MAX_BYTES`, so `<name>.zip.upriv-part` fits every system.
+ * `DATA_FOLDER_ZIP_NAME_MAX_BYTES`, so `<name>.zip.<random>.upriv-part` fits
+ * every system.
  */
 export const DATA_FOLDER_ZIP_NAME_MAX_BYTES = 200;
 

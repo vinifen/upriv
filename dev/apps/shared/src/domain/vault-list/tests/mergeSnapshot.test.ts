@@ -55,35 +55,17 @@ describe("mergeVaultListSnapshot", () => {
     expect(merged[0]?.session).toBeNull();
   });
 
-  it("keeps last-accessed only when preserving an open/closing session", () => {
-    const current = [
-      vaultListItemFixture({
-        id: "notes",
-        session: "open",
-        lastAccessedAt: "local",
-        lastAccessedWhen: "just now",
-      }),
-    ];
+  it.each(["open", null] as const)("keeps the time of a newer local write (%s)", (session) => {
+    const current = [vaultListItemFixture({ id: "notes", session, lastAccessedAt: "local" })];
     const incoming = [
       vaultListItemFixture({
         id: "notes",
-        session: null,
-        lastAccessedAt: "from-disk",
-        lastAccessedWhen: "yesterday",
+        session: session === "open" ? null : "open",
+        lastAccessedAt: "stale",
       }),
     ];
-    const kept = mergeVaultListSnapshot(current, incoming, new Map([["notes", 200]]), 100);
-    expect(kept[0]?.lastAccessedAt).toBe("local");
-    const closed = [
-      vaultListItemFixture({
-        id: "notes",
-        session: null,
-        lastAccessedAt: "local",
-        lastAccessedWhen: "just now",
-      }),
-    ];
-    const afterClose = mergeVaultListSnapshot(closed, incoming, new Map([["notes", 200]]), 100);
-    expect(afterClose[0]?.lastAccessedAt).toBe("from-disk");
+    const merged = mergeVaultListSnapshot(current, incoming, new Map([["notes", 200]]), 100);
+    expect(merged[0]).toMatchObject({ session, lastAccessedAt: "local" });
   });
 
   it("keeps renderer closing when a newer list still says core open", () => {
@@ -100,26 +82,15 @@ describe("mergeVaultListSnapshot", () => {
     expect(merged[0]?.session).toBe("closing");
   });
 
-  it("keeps local last-accessed while both sides say open", () => {
+  it("takes the time core gives once the list is newer than the local write", () => {
     const current = [
-      vaultListItemFixture({
-        id: "notes",
-        session: "open",
-        lastAccessedAt: "local-open",
-        lastAccessedWhen: "just now",
-      }),
+      vaultListItemFixture({ id: "notes", session: "open", lastAccessedAt: "local" }),
     ];
     const incoming = [
-      vaultListItemFixture({
-        id: "notes",
-        session: "open",
-        lastAccessedAt: "from-disk",
-        lastAccessedWhen: "yesterday",
-      }),
+      vaultListItemFixture({ id: "notes", session: "open", lastAccessedAt: "core" }),
     ];
     const merged = mergeVaultListSnapshot(current, incoming, new Map([["notes", 50]]), 100);
-    expect(merged[0]?.session).toBe("open");
-    expect(merged[0]?.lastAccessedAt).toBe("local-open");
+    expect(merged[0]?.lastAccessedAt).toBe("core");
   });
 
   it("keeps a local-only row when its write is newer than the fetch", () => {

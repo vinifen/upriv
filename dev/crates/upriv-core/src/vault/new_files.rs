@@ -20,7 +20,9 @@ use super::wipe::{BATCH_BYTES, BATCH_FILES};
 
 /// How many files or folders are flushed at once. A flush waits for the
 /// drive, not for the processor, so this does not follow the number of cores.
-const FLUSHES_AT_ONCE: usize = 128;
+/// On a network folder Windows refuses flushes past about fifty that wait
+/// together ("Insufficient system resources", error 1450).
+const FLUSHES_AT_ONCE: usize = if cfg!(windows) { 16 } else { 128 };
 
 /// Whether the work a flush serves goes on: the error to end with once it was
 /// stopped.

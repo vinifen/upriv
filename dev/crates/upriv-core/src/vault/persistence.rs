@@ -1264,7 +1264,11 @@ mod tests {
     #[test]
     fn a_folder_gets_one_reference_per_device_and_goes_with_its_last_zip() {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let (b, c) = ("/mnt/b/upriv-backups/notes", "/mnt/c/upriv-backups/notes");
+        let (b, c) = if cfg!(windows) {
+            (r"\\?\B:\upriv-backups\notes", r"\\?\C:\upriv-backups\notes")
+        } else {
+            ("/mnt/b/upriv-backups/notes", "/mnt/c/upriv-backups/notes")
+        };
         let mut reference = |dir: &str, id| saved.folder_ref_for(Path::new(dir), id);
         assert_eq!(reference(b, None), "f1");
         assert_eq!(reference(b, None), "f1");

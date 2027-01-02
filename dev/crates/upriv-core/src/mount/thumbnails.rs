@@ -863,6 +863,7 @@ pub(super) mod tests {
         assert!(cache.join("other/ignored.png").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_with_two_names_loses_the_previews_of_both() {
         let tmp = tempfile::tempdir().unwrap();

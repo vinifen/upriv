@@ -33,7 +33,6 @@ const vault: VaultListItem = {
   displayName: "Notes",
   session: null,
   storageMode: "encrypted",
-  lastAccessedWhen: "—",
   lastAccessedAt: "2026-01-01T00:00:00.000Z",
 };
 

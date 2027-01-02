@@ -40,6 +40,7 @@ use crate::error::{Result, UprivError};
 use crate::held_folder::HeldFolder;
 use crate::vault::wipe::PreviousCopies;
 
+pub(crate) use aead::random_bytes;
 pub(crate) use anchor::StoreAnchor;
 #[cfg(all(test, unix))]
 pub(crate) use chunk::fail_piece_writes;

@@ -35,8 +35,11 @@ const PERIODIC: Duration = Duration::from_secs(2 * 60);
 /// `vault_plain_status`.
 pub trait PlainObserver: Send + Sync {
     /// Call `changed` whenever something under `folder` changes, until
-    /// [`Self::unwatch`] for the same vault.
+    /// [`Self::unwatch`] for the same vault, and once when the watch begins,
+    /// for what changed before it.
     fn watch(&self, vault_id: &str, folder: &Path, changed: Arc<dyn Fn() + Send + Sync>);
+    /// Stop watching. Returns once the watcher holds nothing of the folder
+    /// that would keep it from being removed.
     fn unwatch(&self, vault_id: &str);
 }
 
@@ -264,6 +267,15 @@ fn goes_on_after(vault_id: &str, pass: impl FnOnce() -> Result<PlainSyncReport>)
 pub(crate) fn store_changed(dir: &Path) {
     if let Some(worker) = find(dir) {
         worker.poke_store();
+    }
+}
+
+/// A pass left files of the folder for later, since an app may still be
+/// writing them. No notice follows for what they hold already, so the next
+/// pass comes as after a change.
+pub(super) fn folder_changed(dir: &Path) {
+    if let Some(worker) = find(dir) {
+        worker.poke_folder();
     }
 }
 

@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn list_before_a_data_folder_is_ready_is_empty() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         reset_data_folder_ready();
         clear_logging_session();
         let home = tempfile::tempdir().unwrap();
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn list_after_ready_then_delete_upriv_returns_not_found() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         reset_data_folder_ready();
         clear_logging_session();
         let home = tempfile::tempdir().unwrap();
@@ -324,7 +324,7 @@ mod tests {
         use crate::folder_list::DeviceGroup;
         use crate::paths::{resolve_data_folder, ResolveDataFolder, ResolveDataFolderOptions};
 
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         reset_data_folder_ready();
         clear_logging_session();
         let home = tempfile::tempdir().unwrap();
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn the_ready_line_of_a_data_folder_names_this_device() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = crate::session::lock_table(&ENV_LOCK);
         reset_data_folder_ready();
         clear_logging_session();
         let home = tempfile::tempdir().unwrap();

@@ -122,7 +122,6 @@ const NOTES: VaultListItem = {
   displayName: "Notes",
   session: null,
   storageMode: "encrypted",
-  lastAccessedWhen: "just now",
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
 };
 
