@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import {
   defaultOpenHelpSections,
   HELP_SECTION_BODY_KEYS,
@@ -15,6 +15,7 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { Modal } from "@/components/ui";
 import { SettingsAccordionSection, ThemedInput } from "@/components/settings";
+import { Text } from "@/components/ui/Text";
 import { ThirdPartyNoticesModal } from "@/features/app/info/ThirdPartyNoticesModal";
 import { getMobileAppVersion } from "@/lib/appVersion";
 

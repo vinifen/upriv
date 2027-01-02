@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   choiceNameLabel,
@@ -30,6 +30,7 @@ import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { Button, Modal, Toast } from "@/components/ui";
 import { ModalFooterActions } from "@/components/ui/ModalFooterActions";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { DataFolderListSection } from "./DataFolderListSection";

@@ -7,12 +7,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { clampPdfZoom, type PdfZoom } from "@upriv/shared";
 import { useElapsed } from "@upriv/shared/react";
 import { getUprivPdfView, type UprivPdfViewHandle } from "upriv-core";
 import { PasswordInput } from "@/components/settings/settingsFields";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

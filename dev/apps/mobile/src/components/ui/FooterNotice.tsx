@@ -1,6 +1,7 @@
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet } from "react-native";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
+import { Text } from "./Text";
 
 /**
  * Why a window's primary action asks for a second press. It sits above the

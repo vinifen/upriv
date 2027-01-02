@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import type { DataFolderPrimaryAction, I18nKey } from "@upriv/shared";
 import { Button } from "@/components/ui";
 import { ModalFooterActions } from "@/components/ui/ModalFooterActions";
+import { Text } from "@/components/ui/Text";
 import { useOperationLimit } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";

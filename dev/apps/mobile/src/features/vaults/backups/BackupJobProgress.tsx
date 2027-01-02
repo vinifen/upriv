@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import type { JobProgress, JobProgressCopy } from "@upriv/shared";
 import { JobProgressBar, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 

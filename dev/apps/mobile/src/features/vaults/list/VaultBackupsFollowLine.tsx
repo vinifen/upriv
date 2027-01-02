@@ -1,7 +1,8 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import type { BackupsFollowWork } from "@upriv/shared";
 import { useElapsed } from "@upriv/shared/react";
 import { ElapsedTime, JobStopButton } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

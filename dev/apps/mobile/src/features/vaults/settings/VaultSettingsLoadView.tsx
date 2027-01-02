@@ -1,6 +1,7 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import type { VaultSettingsLoad } from "@upriv/shared/react";
 import { Button, ContentSkeleton } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";

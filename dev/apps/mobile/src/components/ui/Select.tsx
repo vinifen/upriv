@@ -13,7 +13,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
@@ -26,6 +25,7 @@ import { useTranslation } from "@/i18n";
 import { isTriggerOccluded, placeAnchoredMenu } from "@upriv/shared";
 import { useDropdownOverlay } from "./DropdownOverlayHost";
 import { ScrimDismiss } from "./ScrimDismiss";
+import { Text } from "./Text";
 import { settledHeight } from "./settledHeight";
 
 export type SelectOptionTone = "default" | "muted" | "danger";

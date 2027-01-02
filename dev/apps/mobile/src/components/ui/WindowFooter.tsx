@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import type { CloseQuestion } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { Button } from "./Button";
 import { ModalFooterActions } from "./ModalFooterActions";
+import { Text } from "./Text";
 
 interface WindowFooterProps {
   question: Pick<CloseQuestion, "asking" | "keepEditing" | "discard">;

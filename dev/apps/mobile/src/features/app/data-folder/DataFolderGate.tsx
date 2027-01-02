@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { MODAL_CLOSE_MS } from "@upriv/shared";
 import {
   DataFolderListingProvider,
@@ -17,6 +17,7 @@ import {
   ModalFooterActions,
   Toast,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";

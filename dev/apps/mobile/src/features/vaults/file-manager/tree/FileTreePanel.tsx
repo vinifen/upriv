@@ -16,7 +16,6 @@ import {
   FlatList,
   Pressable,
   StyleSheet,
-  Text,
   type TextInput,
   View,
   type GestureResponderEvent,
@@ -75,6 +74,7 @@ import {
   SkeletonBar,
 } from "@/components/ui";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii } from "@/theme/tokens";

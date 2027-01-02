@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { closeNowNoticeKeys, type VaultListItem } from "@upriv/shared";
 import { Button, Checkbox, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 

@@ -4,7 +4,6 @@ import {
   PanResponder,
   ScrollView,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
@@ -27,6 +26,7 @@ import {
   type DropdownMenuItem,
   type DropdownPanelHandle,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { useDoubleTap } from "../hooks/useDoubleTap";

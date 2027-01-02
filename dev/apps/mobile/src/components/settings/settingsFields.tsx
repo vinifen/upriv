@@ -12,7 +12,6 @@ import {
   Pressable,
   Switch,
   StyleSheet,
-  Text,
   findNodeHandle,
   type TextInput,
   View,
@@ -20,6 +19,7 @@ import {
 } from "react-native";
 import { AppTextInput } from "@/components/ui/AppTextInput";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import { copySensitivePassword } from "@/lib/passwordClipboard";
 import { useOptionalClipboardService } from "@/platform/services";

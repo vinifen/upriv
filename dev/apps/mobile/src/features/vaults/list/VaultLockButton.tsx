@@ -1,6 +1,7 @@
-import { Animated, Pressable, Text, View } from "react-native";
+import { Animated, Pressable, View } from "react-native";
 import { type VaultRowButtonRole } from "@upriv/shared";
 import { Icon, type IconName } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { usePulseOpacity } from "@/hooks/usePulseOpacity";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";

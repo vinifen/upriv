@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import {
   accountMarker,
   addOptional,
@@ -37,6 +37,7 @@ import {
 } from "@upriv/shared";
 import { useDeviceEditor, useDeviceRegistry, useToast } from "@upriv/shared/react";
 import { Button, Collapse, DisclosureChevron, Toast, type DropdownMenuItem } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";

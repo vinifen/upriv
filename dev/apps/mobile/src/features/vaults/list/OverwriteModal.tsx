@@ -1,8 +1,9 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { OVERWRITE_PROGRESS } from "@upriv/shared";
 import type { OverwriteWindow } from "@upriv/shared/react";
 import { SwitchRow } from "@/components/settings";
 import { Button, JobProgressBar, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { useTranslation } from "@/i18n";

@@ -1,7 +1,8 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import type { ChosenItemRow, ChosenKind } from "@upriv/shared";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";

@@ -1,7 +1,8 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { choiceNameLabel, dataFolderNoticeOffer, dataFolderNoticeText } from "@upriv/shared";
 import { useDataFolderNotice } from "@upriv/shared/react";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";

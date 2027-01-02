@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Modal as RnModal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal as RnModal, Pressable, StyleSheet, View } from "react-native";
 import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { Button, Checkbox, Modal, ModalFooterActions, Toast } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import {
   DELETE_MODE_I18N,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   SUPPORTED_LOCALES,
@@ -30,6 +30,7 @@ import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { JobProgressBar, Modal, Select, type SelectOption } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
 

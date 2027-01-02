@@ -1,6 +1,6 @@
 import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Platform, StyleSheet, Text, type TextInput, View } from "react-native";
+import { Platform, StyleSheet, type TextInput, View } from "react-native";
 import {
   DEFAULT_SEVEN_ZIP,
   DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS,
@@ -56,6 +56,7 @@ import {
   ModalFooterActions,
   PasswordWeaknessNotice,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useVaultService } from "@/platform/services";
 import type { VaultExportFolders } from "./hooks/useVaultExportFolders";
 

@@ -1,8 +1,9 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { ElapsedTime } from "./ElapsedTime";
+import { Text } from "./Text";
 
 interface JobStepLineProps {
   /** What the job does now, already translated. */

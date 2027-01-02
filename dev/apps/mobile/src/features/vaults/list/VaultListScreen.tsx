@@ -6,7 +6,6 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  Text,
   View,
   type ListRenderItem,
 } from "react-native";
@@ -104,6 +103,7 @@ import {
 } from "@/components/ui";
 import {} from "@/components/settings";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { DropOverRing } from "./DropOverRing";
 import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";

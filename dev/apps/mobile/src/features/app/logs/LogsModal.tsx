@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import {
   formatBytes,
   formatIsoDate,
@@ -27,6 +27,7 @@ import {
   ModalFooterActions,
   Toast,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useOperationLimit, useToast } from "@upriv/shared/react";
 import { logLevelColor } from "./logFormat";
 import { saveLogsZip } from "./saveLogsZip";

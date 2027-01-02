@@ -1,8 +1,9 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Icon, type IconName } from "@/components/icons";
 import { useTheme } from "@/theme";
 import { colorAlpha, spacing } from "@/theme/tokens";
 import { useDropdownPanelClose } from "./DropdownPanel";
+import { Text } from "./Text";
 
 interface MenuRowProps {
   label: string;

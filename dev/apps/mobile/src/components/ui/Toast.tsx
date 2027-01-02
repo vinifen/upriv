@@ -1,19 +1,12 @@
 import { useEffect, useRef } from "react";
-import {
-  Animated,
-  Easing,
-  Modal as RnModal,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Animated, Easing, Modal as RnModal, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ToastState } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme/ThemeContext";
 import { modalShadow, radii, spacing } from "@/theme/tokens";
+import { Text } from "./Text";
 
 interface ToastProps {
   toast: ToastState | null;

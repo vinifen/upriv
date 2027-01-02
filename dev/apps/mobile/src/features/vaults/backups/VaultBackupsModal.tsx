@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   BACKUP_EXPORT_PROGRESS_COPY,
   BACKUP_MOVE_PROGRESS_COPY,
@@ -47,6 +47,7 @@ import {
   ModalFooterActions,
   Toast,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";

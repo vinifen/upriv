@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import type { InfoField } from "@upriv/shared";
 import { RevealPathButton } from "@/components/RevealPathButton";
 import { Skeleton, SkeletonBar } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

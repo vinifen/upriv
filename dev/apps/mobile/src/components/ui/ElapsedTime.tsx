@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
-import { Text, StyleSheet } from "react-native";
+import { StyleSheet } from "react-native";
 import { formatElapsed } from "@upriv/shared";
 import { useElapsed } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
+import { Text } from "./Text";
 
 interface ElapsedTimeProps {
   /** When the work started; `null` shows nothing (queued, or no counter). */
@@ -13,10 +14,17 @@ interface ElapsedTimeProps {
   layout?: "block" | "inline";
   /** Shown instead until the counter appears (a row's last-accessed text). */
   fallback?: ReactNode;
+  /** How much the phone's letter size may enlarge the counter. */
+  maxFontSizeMultiplier?: number;
 }
 
 /** How long long work has been running, from one second in. Never an estimate. */
-export function ElapsedTime({ startedAt, layout = "block", fallback = null }: ElapsedTimeProps) {
+export function ElapsedTime({
+  startedAt,
+  layout = "block",
+  fallback = null,
+  maxFontSizeMultiplier,
+}: ElapsedTimeProps) {
   const { t } = useTranslation();
   const { typography } = useTheme();
   const elapsed = useElapsed(startedAt);
@@ -29,6 +37,7 @@ export function ElapsedTime({ startedAt, layout = "block", fallback = null }: El
       key="elapsed"
       style={[typography.caption, layout === "inline" ? styles.inline : styles.block]}
       numberOfLines={1}
+      maxFontSizeMultiplier={maxFontSizeMultiplier}
       accessibilityLabel={label}
     >
       {layout === "inline" ? time : label}

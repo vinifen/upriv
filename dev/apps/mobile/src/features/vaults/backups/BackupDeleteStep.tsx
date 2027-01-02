@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet } from "react-native";
 import {
   DELETE_MODE_I18N,
   backupDeleteConfirmPhrase,
@@ -10,6 +10,7 @@ import {
 import { ThemedInput } from "@/components/settings";
 import { Button, ModalFooterActions } from "@/components/ui";
 import { RevealedView } from "@/components/ui/RevealScrollView";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";

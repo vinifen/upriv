@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { nativePickedTrees } from "@/platform/native/pickedTrees";
 import { safHasGrant } from "@/platform/native/safDataFolder";

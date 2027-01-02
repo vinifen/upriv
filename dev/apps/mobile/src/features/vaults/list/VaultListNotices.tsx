@@ -1,5 +1,6 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { dataFolderTooNew, type VaultGroupsUnavailable } from "@upriv/shared";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTooNew } from "@/platform/services";
 import { useTheme } from "@/theme";

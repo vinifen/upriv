@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Collapse } from "@/components/ui/Collapse";
 import { DisclosureChevron } from "@/components/ui/DisclosureChevron";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/theme";
 import { radii, settingsSectionBoxShadow, spacing } from "@/theme/tokens";
 

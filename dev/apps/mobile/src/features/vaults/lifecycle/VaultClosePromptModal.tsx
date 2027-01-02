@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import { Text } from "react-native";
 import {
   vaultClosePromptBodyKey,
   vaultClosePromptTitleKey,
@@ -8,6 +7,7 @@ import {
 import { useOperationLimit } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { Button, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/theme";
 
 interface VaultClosePromptModalProps {

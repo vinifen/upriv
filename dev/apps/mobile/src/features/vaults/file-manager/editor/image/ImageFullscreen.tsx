@@ -7,10 +7,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { BackHandler, StyleSheet, Text, View } from "react-native";
+import { BackHandler, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getUprivCoreNative } from "upriv-core";
 import type { ImageZoom } from "@upriv/shared";
+import { Text } from "@/components/ui/Text";
 import { subscribeLeaveFullscreen } from "@/lib/fullscreen";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

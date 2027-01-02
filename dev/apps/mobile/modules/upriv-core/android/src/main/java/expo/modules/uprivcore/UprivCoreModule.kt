@@ -76,6 +76,10 @@ class UprivCoreModule : Module() {
   /** What `setFocusBlocked` was last asked for each view. Main thread only. */
   private val focusBlocked = mutableMapOf<Int, Boolean>()
 
+  private val textMetricsWatch = TextMetricsWatch { metrics ->
+    sendEvent(TEXT_METRICS_CHANGE, mapOf("metrics" to metrics))
+  }
+
   override fun definition() = ModuleDefinition {
     Name("UprivCore")
 
@@ -89,6 +93,17 @@ class UprivCoreModule : Module() {
       filesScreen = registerForActivityResult(PickFiles())
       saveScreen = registerForActivityResult(SaveFile())
     }
+
+    Events(TEXT_METRICS_CHANGE)
+
+    OnStartObserving(TEXT_METRICS_CHANGE) { textMetricsWatch.start(requireContext()) }
+
+    OnStopObserving(TEXT_METRICS_CHANGE) { textMetricsWatch.stop() }
+
+    OnDestroy { textMetricsWatch.stop() }
+
+    /** What decides the room a text takes on this phone now, as one string to compare. */
+    Function("textMetrics") { textMetrics(requireContext().resources.configuration) }
 
     Function("appVersion") {
       ensureRuntimeConfigured()

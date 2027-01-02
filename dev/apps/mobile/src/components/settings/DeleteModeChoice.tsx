@@ -1,10 +1,11 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   DEFAULT_DELETE_MODE,
   DELETE_MODE_I18N,
   DELETE_MODES,
   type DeleteMode,
 } from "@upriv/shared";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

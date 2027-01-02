@@ -1,7 +1,8 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { exportFolderIssue } from "@upriv/shared";
 import { ExportFolderField } from "@/components/ExportFolderField";
 import { Button, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";

@@ -1,8 +1,9 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 
 interface VaultListEmptyStateProps {
   searchNoMatches?: boolean;

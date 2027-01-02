@@ -1,9 +1,10 @@
 import { useMemo } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { shownPath } from "@/components/folder-list";
 import { SettingsAccordionSection } from "@/components/settings";
 import { InfoFieldList } from "@/features/app/info/InfoFieldList";
 import { Button, ContentSkeleton, Modal } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import {

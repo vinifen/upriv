@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { getUprivMediaView, type UprivMediaViewHandle } from "upriv-core";
 import { fileBaseName, vaultFileLanguageFromPath } from "@upriv/shared";
 import { useElapsed, usePlaybackActivity } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { subscribeLeaveFullscreen } from "@/lib/fullscreen";
 import { noteIdleActivity } from "@/lib/idleActivity";

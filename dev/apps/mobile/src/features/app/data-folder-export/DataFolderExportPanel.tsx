@@ -1,6 +1,6 @@
 import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useRef, useState } from "react";
-import { StyleSheet, Text, type TextInput, View } from "react-native";
+import { StyleSheet, type TextInput, View } from "react-native";
 import {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
   DATA_FOLDER_ZIP_NAME_MAX_BYTES,
@@ -14,6 +14,7 @@ import { ExportFolderField } from "@/components/ExportFolderField";
 import { Icon } from "@/components/icons";
 import { FieldHint, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
 import { Button, JobProgressBar, JobStopButton } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";

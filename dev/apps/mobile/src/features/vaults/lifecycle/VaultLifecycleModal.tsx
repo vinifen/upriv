@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   kdfCostLabel,
   lifecycleBusyLabelKey,
@@ -21,6 +21,7 @@ import { useTranslation } from "@/i18n";
 import { Button, JobStepLine, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
 import { UnlockedFolderLineView } from "@/components/settings";
 import { FieldLabel, PasswordInput } from "@/components/settings/settingsFields";
+import { Text } from "@/components/ui/Text";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

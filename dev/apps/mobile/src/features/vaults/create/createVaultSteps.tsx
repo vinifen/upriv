@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { Platform, StyleSheet, Text, View, type TextInput } from "react-native";
+import { Platform, StyleSheet, View, type TextInput } from "react-native";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
   createVaultErrorMessage,
@@ -90,6 +90,7 @@ import {
   type VaultListsContext,
 } from "@/features/vaults/settings/vaultSettingsForm";
 import { VaultUnlockedFolderSection } from "@/components/settings";
+import { Text } from "@/components/ui/Text";
 import {
   useOpenOnProblem,
   useOperationLimit,

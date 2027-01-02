@@ -1,4 +1,4 @@
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { FlatList, StyleSheet, View } from "react-native";
 import {
   IMPORT_BLOCK_REASON_I18N,
   importBlockedCopy,
@@ -7,6 +7,7 @@ import {
   type ImportBlockedReport,
 } from "@upriv/shared";
 import { Button, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";

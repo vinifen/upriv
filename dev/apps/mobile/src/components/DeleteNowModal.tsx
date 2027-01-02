@@ -1,5 +1,5 @@
-import { Text } from "react-native";
 import { Button, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import {
   BACKUP_DELETE_STATE_I18N,
   backupNameMaxChars,
@@ -22,6 +22,7 @@ import {
   type DropdownMenuItem,
 } from "@/components/ui";
 import { RevealedView } from "@/components/ui/RevealScrollView";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";

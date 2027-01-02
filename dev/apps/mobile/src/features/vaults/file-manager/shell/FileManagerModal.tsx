@@ -1,13 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import {
-  Animated,
-  BackHandler,
-  Easing,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Animated, BackHandler, Easing, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   MODAL_CLOSE_MS,
@@ -19,6 +11,7 @@ import {
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
 import { ScrimDismiss } from "@/components/ui/ScrimDismiss";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { modalShadow, radii, spacing } from "@/theme/tokens";

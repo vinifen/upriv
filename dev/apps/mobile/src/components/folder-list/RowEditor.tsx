@@ -1,17 +1,11 @@
 import { useFolderPosition, type FolderPosition, usePathPreview } from "@upriv/shared/react";
 import { useRef, useState } from "react";
-import {
-  StyleSheet,
-  Text,
-  View,
-  type StyleProp,
-  type TextInput,
-  type ViewStyle,
-} from "react-native";
+import { StyleSheet, View, type StyleProp, type TextInput, type ViewStyle } from "react-native";
 import { ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
 import { ThemedInput } from "@/components/settings/settingsFields";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

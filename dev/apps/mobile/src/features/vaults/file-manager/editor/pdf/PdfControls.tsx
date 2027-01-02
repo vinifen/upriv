@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { AppTextInput } from "@/components/ui/AppTextInput";
+import { Text } from "@/components/ui/Text";
 import { clampPdfPage, stepPdfZoom, type PdfZoom } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";

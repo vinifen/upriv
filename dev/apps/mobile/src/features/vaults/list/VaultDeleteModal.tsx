@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   DEFAULT_DELETE_MODE,
   DELETE_MODE_I18N,
@@ -17,6 +17,7 @@ import {
 import type { DeleteQueueView } from "@upriv/shared/react";
 import { DeleteModeChoice, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
 import { Button, JobProgressBar, Modal, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useVaultService } from "@/platform/services";
 import { useTheme } from "@/theme";

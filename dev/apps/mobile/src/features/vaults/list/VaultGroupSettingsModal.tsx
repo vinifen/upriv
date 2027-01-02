@@ -1,4 +1,3 @@
-import { Text } from "react-native";
 import {
   GROUPED_VAULT_SORT_MODES,
   SORT_DIRECTION_ICON,
@@ -22,6 +21,7 @@ import {
 } from "@/components/settings";
 import { RadioGroup } from "@/components/settings/settingsFields";
 import { Modal, SaveFooter, SavingFields } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";

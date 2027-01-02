@@ -1,17 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Animated,
-  Dimensions,
-  Easing,
-  Image,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Animated, Dimensions, Easing, Image, StatusBar, StyleSheet, View } from "react-native";
 import { DEFAULT_UI_THEME, OPENING_COVER_FADE_MS } from "@upriv/shared";
 import type { DataFolderGateView } from "@upriv/shared/react";
 import { Button } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { hideNativeSplash, isNativeSplashVisible } from "@/lib/nativeSplash";
 import { ThemeScope, colorsForTheme, useTheme } from "@/theme";

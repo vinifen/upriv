@@ -1,6 +1,10 @@
 import type { ComponentType, Ref } from "react";
 import type { ViewProps } from "react-native";
-import { requireNativeModule, requireNativeViewManager } from "expo-modules-core";
+import {
+  requireNativeModule,
+  requireNativeViewManager,
+  type EventSubscription,
+} from "expo-modules-core";
 
 /** One document of a picked folder, as its provider lists it. */
 export interface SafDocument {
@@ -32,6 +36,13 @@ export interface PickedFile {
  */
 export type UprivCoreNativeModule = {
   appVersion(): string;
+  /** What decides the room a text takes on this phone now, as one string to compare. */
+  textMetrics(): string;
+  /** Tells each change of `textMetrics`. */
+  addListener(
+    event: "onTextMetricsChange",
+    listener: (change: { metrics: string }) => void,
+  ): EventSubscription;
   /**
    * Logical processors on this phone.
    * Hermes does not expose `navigator.hardwareConcurrency`.

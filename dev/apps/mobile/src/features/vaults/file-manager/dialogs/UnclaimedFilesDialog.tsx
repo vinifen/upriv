@@ -1,7 +1,8 @@
 import { type ReactNode, memo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Button, Checkbox, IconButton, Modal, ModalFooterActions } from "@/components/ui";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import {
   DELETE_MODE_I18N,

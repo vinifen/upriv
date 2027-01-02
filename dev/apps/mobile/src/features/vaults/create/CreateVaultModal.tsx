@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { StyleSheet, Text, View, type ScrollView } from "react-native";
+import { StyleSheet, View, type ScrollView } from "react-native";
 import {
   importCopiesFolder,
   NO_VAULT_GROUPS,
@@ -27,6 +27,7 @@ import { spacing } from "@/theme/tokens";
 import { Button, FooterNotice, Modal, ModalFooterActions, ModalFooterNav } from "@/components/ui";
 import { RevealScrollView } from "@/components/ui/RevealScrollView";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
+import { Text } from "@/components/ui/Text";
 import { CreateVaultStepNav } from "./CreateVaultStepNav";
 import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps";
 import {

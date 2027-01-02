@@ -1,10 +1,11 @@
 import { useEffect } from "react";
-import { AccessibilityInfo, Text } from "react-native";
+import { AccessibilityInfo } from "react-native";
 import type { CloseQuestion } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { Button } from "./Button";
 import { FooterFailure } from "./FooterFailure";
+import { Text } from "./Text";
 import { WindowFooter } from "./WindowFooter";
 
 interface SaveFooterProps {

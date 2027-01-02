@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   BACKUP_DELETE_STATE_I18N,
   accountMarker,
@@ -17,6 +17,7 @@ import { Icon } from "@/components/icons";
 import { RevealPathButton } from "@/components/RevealPathButton";
 import { SettingsAccordionSection } from "@/components/settings";
 import { Button, Checkbox, ContentSkeleton, ModalFooterActions } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";

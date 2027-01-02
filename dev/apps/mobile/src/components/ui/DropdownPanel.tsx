@@ -21,7 +21,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
@@ -37,6 +36,7 @@ import { useTranslation } from "@/i18n";
 import { MODAL_CLOSE_MS, MODAL_OPEN_MS, MODAL_SCALE_FROM, placeAnchoredMenu } from "@upriv/shared";
 import { useDropdownOverlay } from "./DropdownOverlayHost";
 import { ScrimDismiss } from "./ScrimDismiss";
+import { Text } from "./Text";
 import { settledHeight } from "./settledHeight";
 
 type TriggerProps = {

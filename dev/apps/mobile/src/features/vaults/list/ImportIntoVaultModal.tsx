@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   IMPORT_INTO_PROGRESS_COPY,
   chosenItemRows,
@@ -20,6 +20,7 @@ import {
   Modal,
   ModalFooterActions,
 } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";

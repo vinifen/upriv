@@ -32,6 +32,7 @@
       "expo-font",
       "expo-dev-client",
       "expo-document-picker",
+      "./plugins/withActivityConfigChanges.js",
       "./plugins/withAndroidGradleProperties.js",
       "./plugins/withReleaseSigning.js",
       "./plugins/withReleasePermissions.js",

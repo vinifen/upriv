@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Keyboard, StyleSheet, Text, View } from "react-native";
+import { Keyboard, StyleSheet, View } from "react-native";
 import {
   PASSWORD_WEAKNESS_I18N_KEYS,
   VAULT_SETTINGS_MENU_ICON,
@@ -35,6 +35,7 @@ import {
   WindowFooter,
 } from "@/components/ui";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
+import { Text } from "@/components/ui/Text";
 import { useOpeningFocus } from "@/hooks/useOpeningFocus";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";

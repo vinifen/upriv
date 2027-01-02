@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { StyleSheet, Text, type TextInput, View } from "react-native";
+import { StyleSheet, type TextInput, View } from "react-native";
 import {
   AUTO_CLOSE_WHEN_BUSY,
   CLIPBOARD_CLEAR_MINUTES_MAX,
@@ -52,6 +52,7 @@ import {
   DisplayNameFieldError,
   FieldProblem,
 } from "@/components/settings/settingsFields";
+import { Text } from "@/components/ui/Text";
 
 type PatchDraft = <S extends keyof VaultSettings>(
   section: S,

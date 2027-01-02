@@ -7,7 +7,6 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -29,6 +28,7 @@ import { noteIdleActivity } from "@/lib/idleActivity";
 import { DropdownOverlayProvider, type DropdownOverlayHandle } from "./DropdownOverlayHost";
 import { RevealScrollView } from "./RevealScrollView";
 import { ScrimDismiss } from "./ScrimDismiss";
+import { Text } from "./Text";
 
 /** Desktop Modal CSS `cubic-bezier(0.22, 1, 0.36, 1)`. */
 const enterEase = Easing.bezier(0.22, 1, 0.36, 1);

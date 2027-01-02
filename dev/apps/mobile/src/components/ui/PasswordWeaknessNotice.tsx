@@ -1,7 +1,7 @@
-import { Text } from "react-native";
 import { PASSWORD_WEAKNESS_I18N_KEYS, type PasswordWeakness } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
+import { Text } from "./Text";
 
 /**
  * What is wrong with a password, under a new one or in the option that reuses

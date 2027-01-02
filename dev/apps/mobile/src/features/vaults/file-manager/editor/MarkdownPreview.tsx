@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { VaultLinkContext } from "../workspace/VaultLinkContext";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   activeOutlineIndex,
   MARKDOWN_COPY_DOUBLE_TAP_MS,
@@ -27,6 +27,7 @@ import {
   type PreviewTextNode,
 } from "@upriv/shared";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme, type ThemeColors } from "@/theme";
 import { colorAlpha } from "@/theme/tokens";

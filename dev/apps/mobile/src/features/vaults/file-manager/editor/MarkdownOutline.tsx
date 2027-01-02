@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   hexWithAlpha,
   OUTLINE_MAX_ROW_SHARE,
@@ -7,6 +7,7 @@ import {
   type MarkdownOutlineModel,
 } from "@upriv/shared";
 import { Icon } from "@/components/icons";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 

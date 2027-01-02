@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { getUprivMediaView, getUprivPdfView } from "upriv-core";
 import {
   createMarkdownParser,
@@ -33,6 +33,7 @@ import {
   useWriteInNewFile,
 } from "@upriv/shared/react";
 import { Button, ContentSkeleton, ElapsedTime, JobStopButton } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";

@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { DELETE_MODE_I18N, DELETE_MODES, formatDataFolderDeleteError } from "@upriv/shared";
 import {
   useDataFolderDeleteForm,
@@ -9,6 +9,7 @@ import { shownPath } from "@/components/folder-list";
 import { Icon } from "@/components/icons";
 import { DeleteModeChoice, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
 import { Button, Skeleton, SkeletonBar, SkeletonCard } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useDataFolderService } from "@/platform/services";

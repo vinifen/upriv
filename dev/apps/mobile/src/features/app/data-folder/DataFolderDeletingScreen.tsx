@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { BackHandler, Modal as RnModal, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Modal as RnModal, StyleSheet, View } from "react-native";
 import { DELETE_MODE_I18N, formatDataFolderDeleteError, jobStepCopy } from "@upriv/shared";
 import { useDataFolderDelete } from "@upriv/shared/react";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { Icon } from "@/components/icons";
 import { Button, JobProgressBar } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";

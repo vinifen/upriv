@@ -5,7 +5,6 @@ import {
   Easing,
   Pressable,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -20,6 +19,7 @@ import {
 import { useOptimisticValue } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui";
+import { Text } from "@/components/ui/Text";
 import { useAppSettingsContext } from "@/features/app/settings";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";

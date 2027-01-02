@@ -8,7 +8,7 @@ import {
   type ThemeChoice,
 } from "@upriv/shared/react";
 import { useEffect, useMemo, useState } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import {
   APP_BACKUP_LIST,
   APP_SETTINGS_SECTIONS,
@@ -55,6 +55,7 @@ import {
   SettingsAccordionSection,
   SwitchRow,
 } from "@/components/settings";
+import { Text } from "@/components/ui/Text";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import {
   useDeviceService,
