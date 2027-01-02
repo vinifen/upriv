@@ -286,9 +286,18 @@ impl PartialIdentity {
 /// another device number, and FAT and exFAT number a file anew whenever the
 /// system reads it from the drive again. Where the file system keeps no
 /// creation time, the index does, which such a file system keeps for good.
+///
+/// Windows gives a file made under a name that was free for only some seconds
+/// the creation time of the one that had it. On NTFS the index, which never
+/// changes, tells the two apart.
 fn same_object(a: [u64; 3], b: [u64; 3]) -> bool {
+    /// How often its place was used is in the last two bytes of an NTFS index,
+    /// from 1 on. The indexes of FAT and exFAT stay below.
+    const NTFS_INDEX: u64 = 1 << 48;
     let ([_, a_index, a_created], [_, b_index, b_created]) = (a, b);
-    if a_created != 0 && b_created != 0 {
+    if cfg!(windows) && a_index.min(b_index) >= NTFS_INDEX && a_index != b_index {
+        false
+    } else if a_created != 0 && b_created != 0 {
         a_created == b_created
     } else {
         a_index == b_index && a_index != 0
@@ -1237,6 +1246,9 @@ mode = "encrypted"
         assert!(same_object([1, 10, 0], [2, 10, 500]));
         assert!(!same_object([1, 10, 0], [1, 11, 0]));
         assert!(!same_object([1, 0, 0], [1, 0, 0]));
+        let (first, second) = (0x0005_0000_0000_0721, 0x0001_0000_0000_0722);
+        let of_one_name = same_object([1, first, 500], [1, second, 500]);
+        assert_eq!(of_one_name, !cfg!(windows));
     }
 
     /// A rename in it changes the creation time of a folder on exFAT, and a

@@ -1664,7 +1664,8 @@ mod tests {
                 matches!(
                     &refused,
                     UprivError::PlainDestinationInvalid { path, reason }
-                        if *path == folder && *reason == PlainDestinationReason::AnotherVault
+                        if *path == crate::host_fs::exact_path(&folder)
+                            && *reason == PlainDestinationReason::AnotherVault
                 ),
                 "{refused:?}"
             );
