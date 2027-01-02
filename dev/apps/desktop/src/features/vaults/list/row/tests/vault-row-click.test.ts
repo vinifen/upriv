@@ -20,9 +20,9 @@ const VAULT: VaultListItem = {
   displayName: "Notes",
   storageMode: "encrypted",
   session: null,
-  lastAccessedWhen: "never",
-  lastAccessedAt: "",
+  lastAccessedAt: new Date(2026, 11, 28, 22, 58).toISOString(),
 };
+const LAST_ACCESSED = "28/Dec/2026 22:58";
 
 const STOPPABLE_WORK = {
   startedAt: 1_000,
@@ -31,7 +31,13 @@ const STOPPABLE_WORK = {
   stoppingSince: null,
 } as const;
 
-vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+    locale: "en",
+    dateFormat: { locale: "en", timeFormat: "24h", dateOrder: "day" },
+  }),
+}));
 vi.mock("@/features/app/settings", () => ({
   useAppSettingsContext: () => ({ settings: createDefaultAppSettings() }),
 }));
@@ -162,13 +168,13 @@ describe("a vault that closed unexpectedly", () => {
   it.each(["row", "block"] as const)("says so in the date's place in the %s", (variant) => {
     const { article } = renderRow({}, variant, { ...VAULT, uncleanClose: true });
     expect(article.textContent).toContain("vault.closed_unexpectedly");
-    expect(article.textContent).not.toContain(VAULT.lastAccessedWhen);
+    expect(article.textContent).not.toContain(LAST_ACCESSED);
     expect(screen.getByTitle("unlock.unclean_close vault.last_accessed")).toBeTruthy();
   });
 
   it.each(["row", "block"] as const)("shows only the date otherwise in the %s", (variant) => {
     const { article } = renderRow({}, variant);
-    expect(article.textContent).toContain(VAULT.lastAccessedWhen);
+    expect(article.textContent).toContain(LAST_ACCESSED);
     expect(article.textContent).not.toContain("vault.last_accessed");
     expect(screen.getByTitle("vault.last_accessed")).toBeTruthy();
     expect(article.textContent).not.toContain("vault.closed_unexpectedly");

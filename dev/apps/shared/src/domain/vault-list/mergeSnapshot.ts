@@ -27,7 +27,6 @@ function keepLocalSession(row: VaultListItem, previous: VaultListItem): VaultLis
     ...row,
     session: previous.session,
     lastAccessedAt: previous.lastAccessedAt || row.lastAccessedAt,
-    lastAccessedWhen: previous.lastAccessedWhen || row.lastAccessedWhen,
   };
 }
 
@@ -42,7 +41,7 @@ function keepLocalSession(row: VaultListItem, previous: VaultListItem): VaultLis
  * Core never reports `closing` — only `open` or null. While the renderer is
  * flushing, keep local `closing` against a fresh list that still says `open`
  * **or** already says null (session removed in core before flush finishes).
- * Local last-accessed after unlock is also newer than disk `last_close_ok_at`.
+ * The time of a newer local write goes with its session.
  */
 export function mergeVaultListSnapshot(
   current: readonly VaultListItem[],
@@ -62,21 +61,9 @@ export function mergeVaultListSnapshot(
     let chosen: VaultListItem;
     if (previous.session === "closing" && row.session !== "closing") {
       chosen = keepLocalSession(row, previous);
-    } else if (previous.session === "open" && row.session === "open") {
-      chosen = {
-        ...row,
-        lastAccessedAt: previous.lastAccessedAt || row.lastAccessedAt,
-        lastAccessedWhen: previous.lastAccessedWhen || row.lastAccessedWhen,
-      };
     } else {
       const writtenAt = sessionWrites.get(row.id) ?? 0;
-      if (writtenAt <= fetchStartedAt) {
-        chosen = row;
-      } else if (previous.session === "open" || previous.session === "closing") {
-        chosen = keepLocalSession(row, previous);
-      } else {
-        chosen = { ...row, session: previous.session };
-      }
+      chosen = writtenAt > fetchStartedAt ? keepLocalSession(row, previous) : row;
     }
     return carryAutoClosed(chosen, previous);
   });

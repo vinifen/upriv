@@ -137,7 +137,6 @@ async function show(order = ["f2", "data"], listToast: ToastState | null = null)
           displayName: "Notes",
           session: null,
           storageMode: "encrypted",
-          lastAccessedWhen: "",
           lastAccessedAt: "",
         },
         open: true,

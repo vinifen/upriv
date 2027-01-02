@@ -3,11 +3,7 @@ import type { KdfCost } from "../vault-settings/kdf";
 
 /** Vault row enriched for list UI (`vault_list` DTO + locale formatting). */
 export interface VaultListItem extends VaultRow {
-  /** Localized last-access label (from `lastAccessedAt`, or a mock relative string). */
-  lastAccessedWhen: string;
-  /**
-   * ISO-8601 sort key from `vaults/<id>/persistence.json` (`last_close_ok_at`).
-   */
+  /** When it was last open (ISO-8601): its unlock while it is open, its last lock otherwise. */
   lastAccessedAt: string;
   /** The unlock effort, from `store/header/vault.header` when readable without the password. */
   kdf?: KdfCost;
@@ -25,11 +21,6 @@ export interface VaultListItem extends VaultRow {
 export type VaultRuntimePatch = { session: VaultSession | null } & Partial<
   Pick<
     VaultListItem,
-    | "lastAccessedAt"
-    | "lastAccessedWhen"
-    | "autoClosed"
-    | "plainLeftover"
-    | "importUnfinished"
-    | "uncleanClose"
+    "lastAccessedAt" | "autoClosed" | "plainLeftover" | "importUnfinished" | "uncleanClose"
   >
 >;

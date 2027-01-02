@@ -76,7 +76,6 @@
   "vault.list.search.placeholder": "Search names",
   "vault.list.search.clear": "Clear and close search",
   "vault.last_accessed": "Last accessed: {when}",
-  "vault.last_accessed.just_now": "Just now",
   "vault.closed_unexpectedly": "Closed unexpectedly",
   "action.refresh": "Refresh",
   "action.vault_info": "Info",

@@ -77,7 +77,6 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     storageMode: parseStorageMode(r.storageMode),
     order: typeof r.order === "number" ? r.order : 0,
     hidden: r.hidden === true,
-    lastAccessedWhen: "",
     lastAccessedAt,
     kdf: parseRowKdf(r.kdf),
     plainLeftover: r.plainLeftover === true,

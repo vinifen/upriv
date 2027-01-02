@@ -18,7 +18,7 @@ export interface VaultRowWhen {
  * numbers, which takes less room; its label has the date in full.
  */
 export function vaultRowWhen(
-  vault: Pick<VaultListItem, "session" | "uncleanClose" | "lastAccessedAt" | "lastAccessedWhen">,
+  vault: Pick<VaultListItem, "session" | "uncleanClose" | "lastAccessedAt">,
   dateFormat: DateFormat,
   t: InfoTranslate,
   narrow = false,

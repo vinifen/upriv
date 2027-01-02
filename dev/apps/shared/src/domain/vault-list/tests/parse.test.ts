@@ -22,7 +22,6 @@ describe("parseVaultListItemWire", () => {
       order: 2,
       hidden: true,
       lastAccessedAt: "2026-09-11T12:00:00.000Z",
-      lastAccessedWhen: "",
       kdf: { memoryMib: 1536, passes: 4 },
     });
   });
@@ -110,13 +109,12 @@ describe("parseVaultListItemWire", () => {
     expect(item.id).toBe("notes");
   });
 
-  it("leaves lastAccessedWhen empty so the UI formats from the ISO stamp", () => {
+  it("reads a vault never opened as one with no time", () => {
     const item = parseVaultListItemWire({
       id: "notes",
       displayName: "Notes",
       lastAccessedAt: null,
     });
-    expect(item.lastAccessedWhen).toBe("");
     expect(item.lastAccessedAt).toBe("");
     expect(item.session).toBeNull();
   });

@@ -29,7 +29,6 @@ import {
   closeToast,
   PLAIN_TOAST_MS,
   type CloseVaultOutcome,
-  touchVaultLastAccessed,
   isVaultOpenJobPending,
   newJobId,
   type CreateEnding,
@@ -484,19 +483,23 @@ export function useVaultLifecycle({
         autoClosed: false,
         importUnfinished: false,
         uncleanClose: false,
-        ...touchVaultLastAccessed(t("vault.last_accessed.just_now")),
+        lastAccessedAt: new Date().toISOString(),
       });
       if (settings.ui.last_opened_vault !== vaultId) {
         void patchSettings({ ui: { last_opened_vault: vaultId } });
       }
     },
-    [closingHold, patchSettings, setVaultRuntimeState, settings.ui.last_opened_vault, t],
+    [closingHold, patchSettings, setVaultRuntimeState, settings.ui.last_opened_vault],
   );
 
   const revealClosed = useCallback(
     (vaultId: string, autoClosed = false) => {
       closeStartedWhileOpenRef.current.delete(vaultId);
-      setVaultRuntimeState(vaultId, { session: null, autoClosed });
+      setVaultRuntimeState(vaultId, {
+        session: null,
+        autoClosed,
+        lastAccessedAt: new Date().toISOString(),
+      });
     },
     [setVaultRuntimeState],
   );
@@ -859,6 +862,7 @@ export function useVaultLifecycle({
                 setVaultRuntimeState(vaultId, {
                   session: "recovery",
                   autoClosed: false,
+                  lastAccessedAt: new Date().toISOString(),
                   plainLeftover: summary.leftover,
                 });
               } else {

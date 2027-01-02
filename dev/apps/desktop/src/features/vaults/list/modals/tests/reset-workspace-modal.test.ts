@@ -36,7 +36,6 @@ const OPEN_VAULT: VaultListItem = {
   displayName: "Notes",
   session: "open",
   storageMode: "encrypted",
-  lastAccessedWhen: "just now",
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
 };
 

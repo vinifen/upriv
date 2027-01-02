@@ -1676,7 +1676,7 @@ An all-hidden list looks empty. Search results and Lock all availability use vis
 
 Single “home” screen: on launch, list **all vaults** in `<data folder>` **centered** vertically/horizontally in window (scroll if many). Rows appear in **`[vault] order`** (ascending); tie-break by `display_name`.
 
-**Date in a vault row (desktop + mobile):** a row, and a card of the block view, shows the date and time the vault was last open with no words before it. The tooltip, or the screen reader, says what it is.
+**Date in a vault row (desktop + mobile):** a row, and a card of the block view, shows the date and time the vault was last open with no words before it: while it is open, when it was unlocked; once locked, when it was locked. The tooltip, or the screen reader, says what it is.
 
 **Rows on narrow screens (desktop + mobile):** vault rows and backup rows stay on one line at every width, with their buttons beside the name, and the name truncates. A vault row narrower than `VAULT_ROW_COMFORTABLE_MIN_PX` uses the compact chrome: no name circle, Unlock/Lock as an icon, a smaller status and date, and the date in numbers (`28/12/2026 22:58`, `formatIsoDateInNumbers`), so the two share a line. Its buttons also stand closer together, and a text that does not fit beside the status goes to a third line, which takes the row's inner padding and leaves its height as it is. The name takes all the room up to the buttons, with its marks right after it. Both apps give a row the same height and spacing at the same width (`vaultRowHeight`). A larger letter size of the phone leaves that height too: a row's letters grow only as far as its three lines fit (`vaultRowLetterLimit`). The block view is not affected.
 

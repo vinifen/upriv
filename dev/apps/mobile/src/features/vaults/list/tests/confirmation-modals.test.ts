@@ -158,7 +158,6 @@ describe("Reset workspace on Android", () => {
         session: "open",
         storageMode: "encrypted",
         lastAccessedAt: "2026-06-01T12:00:00.000Z",
-        lastAccessedWhen: "today",
       };
       act(() => {
         tree = create(
